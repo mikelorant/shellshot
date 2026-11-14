@@ -15,7 +15,7 @@ import (
 // commit together with the submodule pointer (see docs/ARCHITECTURE.md).
 const (
 	engineName    = "libghostty-vt"
-	ghosttyCommit = "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"
+	ghosttyCommit = "108cacb17ed8990840cd14abfce43d8ed8503ca1"
 )
 
 // recordedEnv lists the only environment variables written to a recording.
