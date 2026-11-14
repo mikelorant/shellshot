@@ -313,10 +313,14 @@ func TestDriverSameDeadlineKeepsItsTimer(t *testing.T) {
 		return Step{Deadline: 5 * time.Second}, nil
 	}}
 	h, _ := startDriverRun(t, d, nil)
+	// Chunks that have arrived by the time of a poll are processed together and
+	// count as one poll. Sending "b" before the poll for "a" has happened can
+	// let the loop take both, so wait for each poll before the next output.
+	h.polled(d, 1)
 	h.output("a")
+	h.polled(d, 2)
 	h.output("b")
-	eventually(t, "a poll for the start and each chunk", func() bool { return len(d.polls()) >= 3 })
-	h.settle()
+	h.polled(d, 3)
 	if n := len(d.polls()); n != 3 {
 		t.Errorf("polls = %d, want 3 (start and each chunk)", n)
 	}
