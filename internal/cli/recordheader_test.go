@@ -45,7 +45,7 @@ func TestBuildHead(t *testing.T) {
 	if h.StartedUnixNS != started.UnixNano() || h.TZOffsetS != 3600 {
 		t.Errorf("start = %d tz %d", h.StartedUnixNS, h.TZOffsetS)
 	}
-	if h.Engine != (head.Engine{Name: "libghostty-vt", Commit: "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"}) {
+	if h.Engine != (head.Engine{Name: "libghostty-vt", Commit: "108cacb17ed8990840cd14abfce43d8ed8503ca1"}) {
 		t.Errorf("engine = %+v", h.Engine)
 	}
 	if h.SessionID != id || h.Recorder != "shellshot "+Version {
