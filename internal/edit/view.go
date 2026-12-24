@@ -379,7 +379,7 @@ func renderHeader(b *strings.Builder, layout Layout, st ViewState, dur, kept tim
 	}
 	writeW := min(saveW, r.X+r.W-saveX)
 	moveTo(b, saveX, r.Y)
-	b.WriteString(saveStyle + fitPlain(saveLabel, writeW) + ansiReset)
+	b.WriteString(ansiReset + saveStyle + fitPlain(saveLabel, writeW) + ansiReset)
 
 	addBoundedHit(hits, layout, HitRegion{
 		Kind:     HitButton,
@@ -691,17 +691,20 @@ func renderRuler(b *strings.Builder, ruler Rect, viewStart, viewEnd time.Duratio
 			if firstMinor < viewStart {
 				firstMinor += minor
 			}
-			for t := firstMinor; t <= viewEnd; t += minor {
+			for t := firstMinor; t <= viewEnd; {
 				col := TimeToCol(t, ruler, viewStart, viewEnd) - ruler.X
-				if col < 0 || col >= ruler.W {
-					continue
+				if col >= 0 && col < ruler.W {
+					if t%step == 0 {
+						buf[col] = '╵'
+						isMajor[col] = true
+					} else if buf[col] == ' ' {
+						buf[col] = '·'
+					}
 				}
-				if t%step == 0 {
-					buf[col] = '╵'
-					isMajor[col] = true
-				} else if buf[col] == ' ' {
-					buf[col] = '·'
+				if viewEnd-t < minor {
+					break
 				}
+				t += minor
 			}
 		}
 
@@ -710,21 +713,23 @@ func renderRuler(b *strings.Builder, ruler Rect, viewStart, viewEnd time.Duratio
 			first += step
 		}
 		lastLabelEnd := -1
-		for t := first; t <= viewEnd; t += step {
+		for t := first; t <= viewEnd; {
 			col := TimeToCol(t, ruler, viewStart, viewEnd) - ruler.X
-			if col < 0 || col >= ruler.W {
-				continue
+			if col >= 0 && col < ruler.W {
+				label := formatTick(t, step)
+				lrunes := []rune(label)
+				if col > lastLabelEnd && col+len(lrunes) <= ruler.W {
+					copy(buf[col:], lrunes)
+					for k := 0; k < len(lrunes); k++ {
+						isLabel[col+k] = true
+					}
+					lastLabelEnd = col + len(lrunes)
+				}
 			}
-			label := formatTick(t, step)
-			lrunes := []rune(label)
-			if col <= lastLabelEnd || col+len(lrunes) > ruler.W {
-				continue
+			if viewEnd-t < step {
+				break
 			}
-			copy(buf[col:], lrunes)
-			for k := 0; k < len(lrunes); k++ {
-				isLabel[col+k] = true
-			}
-			lastLabelEnd = col + len(lrunes)
+			t += step
 		}
 
 		for _, m := range marks {
@@ -1301,7 +1306,7 @@ func renderSpanStrip(b *strings.Builder, layout Layout, st ViewState, spans []Sp
 			badgeStyle = bgHiddenStrong + ansiBold + fgRed
 		}
 		rest := fmt.Sprintf(" %s %s–%s", name, formatClock(s.Start), formatClock(s.End))
-		if ansi.StringWidth(badge)+ansi.StringWidth(rest) <= avail {
+		if 2+ansi.StringWidth(badge)+ansi.StringWidth(rest) <= avail {
 			b.WriteString(bgBar + fgMuted + "▸ " + ansiReset + badgeStyle + badge + ansiReset + bgBar + fgBright + rest + ansiReset)
 		} else {
 			summary := fmt.Sprintf("▸ %s: %s %s–%s", spanTypeLabel(s.Type), name, formatClock(s.Start), formatClock(s.End))
@@ -1553,7 +1558,7 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 					cardBg + " " +
 					nameFg + label +
 					cardBg + strings.Repeat(" ", gap) +
-					fgDim + durText + ansiReset)
+					ansiReset + cardBg + fgDim + durText + ansiReset)
 			}
 
 			addBoundedHit(hits, layout, HitRegion{
@@ -1597,7 +1602,7 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 		pills := []panelPill{
 			{BtnHideSel, " h Hide ", hideStyle},
 			{BtnUnhide, " u Unhide ", unhideStyle},
-			{BtnNone, " x Split ", bgPill + fgMuted},
+			{BtnNone, "x Split", bgPanel + fgDim},
 		}
 
 		px := innerX + 1

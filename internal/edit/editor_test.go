@@ -819,3 +819,74 @@ func TestEditorViewportDoubleClickInfoOverlay(t *testing.T) {
 		t.Fatal("dismissing helpOpen must not open info overlay")
 	}
 }
+
+func TestEditorClosingOverlaysClearsPreviewInnerWithoutImage(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []GraphicsMode{GraphicsHalfBlock, GraphicsText, GraphicsKitty} {
+		t.Run(mode.String(), func(t *testing.T) {
+			t.Parallel()
+			ed, _ := newTestEditor(t, Options{FPS: 10})
+			ed.SetGraphicsMode(mode, false)
+			ed.idx = nil
+			ed.lastImg = nil
+
+			inner := ed.layout.PreviewInner
+			if inner.Empty() {
+				t.Fatal("expected non-empty PreviewInner")
+			}
+
+			// Open InfoOpen and verify modal text renders inside PreviewInner.
+			ed.infoOpen = true
+			openFrame := ed.Render()
+			if !strings.Contains(openFrame, "Recording Info") {
+				t.Fatal("expected Recording Info modal when InfoOpen=true")
+			}
+
+			// Dismiss via Esc and verify every cell of PreviewInner is cleared with spaces.
+			ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyEsc})
+			if ed.InfoOpen() {
+				t.Fatal("expected Esc to close info overlay")
+			}
+			closedFrame := ed.Render()
+			if strings.Contains(closedFrame, "Recording Info") {
+				t.Fatal("closed frame must not contain Recording Info modal text")
+			}
+			grid := renderVirtualGrid(closedFrame, ed.layout.Cols, ed.layout.Rows, 'X')
+			for y := inner.Y; y < inner.Y+inner.H; y++ {
+				for x := inner.X; x < inner.X+inner.W; x++ {
+					if grid[y][x] != ' ' {
+						t.Fatalf("PreviewInner not cleared at (%d,%d): got %q", x, y, grid[y][x])
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestEditorCtrlCClosesModalAndMarksDirty(t *testing.T) {
+	t.Parallel()
+	ed, _ := newTestEditor(t, Options{FPS: 10})
+	ed.SetGraphicsMode(GraphicsKitty, false)
+	ed.lastImg = nil
+	ed.kittyDirty = false
+
+	ed.helpOpen = true
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyCtrlC})
+	if ed.HelpOpen() {
+		t.Fatal("expected Ctrl+C to close helpOpen")
+	}
+	if !ed.kittyDirty {
+		t.Fatal("expected kittyDirty=true after closing helpOpen via Ctrl+C")
+	}
+
+	ed.kittyDirty = false
+	ed.infoOpen = true
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyCtrlC})
+	if ed.InfoOpen() {
+		t.Fatal("expected Ctrl+C to close infoOpen")
+	}
+	if !ed.kittyDirty {
+		t.Fatal("expected kittyDirty=true after closing infoOpen via Ctrl+C")
+	}
+}

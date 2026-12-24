@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -328,18 +329,18 @@ func (e *Editor) Render() string {
 
 	if e.graphicsMode == GraphicsText {
 		if e.idx == nil {
-			return chrome
+			return chrome + clearPreviewInner(e.layout.PreviewInner)
 		}
 		frame, ok := e.idx.FrameAt(e.playhead)
 		if !ok {
-			return chrome
+			return chrome + clearPreviewInner(e.layout.PreviewInner)
 		}
 		return chrome + RenderTextPreview(frame.Snap, e.layout.PreviewInner)
 	}
 
 	if e.graphicsMode == GraphicsHalfBlock {
 		if e.lastImg == nil {
-			return chrome
+			return chrome + clearPreviewInner(e.layout.PreviewInner)
 		}
 		e.kittyDirty = false
 		e.kittyHidden = false
@@ -356,7 +357,22 @@ func (e *Editor) Render() string {
 		e.kittyHidden = false
 		return chrome + seq
 	}
+	if e.lastImg == nil && e.kittyDirty {
+		e.kittyDirty = false
+		return chrome + clearPreviewInner(e.layout.PreviewInner)
+	}
 	return chrome
+}
+
+func clearPreviewInner(inner Rect) string {
+	if inner.Empty() {
+		return ""
+	}
+	var b strings.Builder
+	for y := inner.Y; y < inner.Y+inner.H; y++ {
+		fillRow(&b, inner.X, y, inner.W, bgCanvas)
+	}
+	return b.String()
 }
 
 // HandleRenderResult applies a completed off-thread render if it is not stale.
@@ -441,6 +457,7 @@ func (e *Editor) HandleKey(ev InputEvent) {
 		}
 		if ev.Key == KeyCtrlC {
 			e.helpOpen = false
+			e.kittyDirty = true
 			e.requestQuit()
 		}
 		return
@@ -453,6 +470,7 @@ func (e *Editor) HandleKey(ev InputEvent) {
 		}
 		if ev.Key == KeyCtrlC {
 			e.infoOpen = false
+			e.kittyDirty = true
 			e.requestQuit()
 		}
 		return

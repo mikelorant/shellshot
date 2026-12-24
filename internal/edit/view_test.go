@@ -696,3 +696,156 @@ func assertPreviewInnerUntouched(t *testing.T, out string, inner Rect) {
 		}
 	}
 }
+
+func TestRenderSpanStripPrefixWidth(t *testing.T) {
+	span := SpanItem{Type: event.SpanScene, Name: "setup", Start: 0, End: 4 * time.Second}
+	spans := []SpanItem{span}
+	btnLabel := " [L] list (1) "
+	btnW := ansi.StringWidth(btnLabel)
+	badge := " SCENE "
+	rest := " setup 0:00.0–0:04.0"
+	// Exact width WITHOUT the 2-column "▸ " prefix: must fall back to compact summary.
+	tightW := ansi.StringWidth(badge) + ansi.StringWidth(rest) + btnW + 3
+	// Exact width WITH the 2-column "▸ " prefix: fits the badged form.
+	fitW := tightW + 2
+
+	for _, tc := range []struct {
+		name      string
+		width     int
+		wantBadge bool
+	}{
+		{name: "without prefix margin falls back to compact summary", width: tightW, wantBadge: false},
+		{name: "with prefix margin renders badge", width: fitW, wantBadge: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := Layout{SpanStrip: Rect{X: 0, Y: 0, W: tc.width, H: 1}, Cols: tc.width, Rows: 1}
+			st := ViewState{SelectedSpan: 0}
+			var b strings.Builder
+			var hits HitMap
+			renderSpanStrip(&b, layout, st, spans, &hits)
+			out := b.String()
+
+			hasBadge := strings.Contains(ansi.Strip(out), badge)
+			if hasBadge != tc.wantBadge {
+				t.Fatalf("hasBadge = %v, want %v (plain=%q)", hasBadge, tc.wantBadge, ansi.Strip(out))
+			}
+
+			grid := renderVirtualGrid(out, tc.width, 1, '?')
+			row := string(grid[0])
+			btnX := tc.width - btnW - 1
+			if got := string(grid[0][btnX : btnX+btnW]); got != btnLabel {
+				t.Fatalf("list pill overwritten: got %q, want %q (row=%q)", got, btnLabel, row)
+			}
+			if grid[0][btnX-1] != ' ' {
+				t.Fatalf("expected blank separator before list pill at col %d, got %q (row=%q)", btnX-1, grid[0][btnX-1], row)
+			}
+		})
+	}
+}
+
+func assertNoBoldAt(t *testing.T, out, target string) {
+	t.Helper()
+	bold := false
+	var plain strings.Builder
+	boldAt := make([]bool, 0, len(out))
+	for i := 0; i < len(out); {
+		if out[i] == 0x1b && i+1 < len(out) && out[i+1] == '[' {
+			j := i + 2
+			for j < len(out) && (out[j] < 0x40 || out[j] > 0x7e) {
+				j++
+			}
+			if j < len(out) {
+				if out[j] == 'm' {
+					params := out[i+2 : j]
+					if params == "" || params == "0" {
+						bold = false
+					} else {
+						parts := strings.Split(params, ";")
+						for k := 0; k < len(parts); k++ {
+							switch parts[k] {
+							case "0", "22":
+								bold = false
+							case "1":
+								bold = true
+							case "38", "48":
+								if k+1 < len(parts) && parts[k+1] == "2" {
+									k += 4
+								} else if k+1 < len(parts) && parts[k+1] == "5" {
+									k += 2
+								}
+							}
+						}
+					}
+				}
+				i = j + 1
+				continue
+			}
+		}
+		plain.WriteByte(out[i])
+		boldAt = append(boldAt, bold)
+		i++
+	}
+	p := plain.String()
+	idx := strings.Index(p, target)
+	if idx < 0 {
+		t.Fatalf("target %q not found in output %q", target, p)
+	}
+	for i := idx; i < idx+len(target); i++ {
+		if boldAt[i] {
+			t.Fatalf("unexpected SGR bold bleed in %q at byte %d (%q)", target, i-idx, string(p[i]))
+		}
+	}
+}
+
+func TestRenderHeaderSavePillNoBoldBleed(t *testing.T) {
+	doc := sampleDoc()
+	st := sampleState(doc)
+	st.FileName = "very-long-recording-filename.shot"
+	layout := Layout{Header: Rect{X: 0, Y: 0, W: 36, H: 1}, Cols: 36, Rows: 1}
+
+	var b strings.Builder
+	var hits HitMap
+	renderHeader(&b, layout, st, doc.Duration, doc.KeptDuration(), &hits)
+	assertNoBoldAt(t, b.String(), " Save ^S ")
+}
+
+func TestRenderSpansPanelCompactCardDurResetAndSplitHint(t *testing.T) {
+	doc := sampleDoc()
+	st := sampleState(doc)
+	st.SelectedSpan = 0
+	st.FocusSpans = true
+	_, _, _, _, spans := docSnapshot(doc)
+	// Height 8 with 4 spans forces 1-row cards while leaving footer visible.
+	layout := Layout{SpansPanel: Rect{X: 0, Y: 0, W: 38, H: 8}, Cols: 38, Rows: 8}
+
+	var b strings.Builder
+	var hits HitMap
+	renderSpansPanel(&b, layout, st, spans, &hits)
+	out := b.String()
+
+	assertNoBoldAt(t, out, "4.2s ")
+
+	plain := ansi.Strip(out)
+	if !strings.Contains(plain, "x Split") {
+		t.Fatalf("expected non-pill 'x Split' hint in footer, got %q", plain)
+	}
+	if strings.Contains(plain, " x Split ") {
+		t.Fatalf("expected 'x Split' without pill padding, got %q", plain)
+	}
+	if strings.Contains(out, bgPill+fgMuted+" x Split ") {
+		t.Fatal("expected 'x Split' not to be styled as a pill")
+	}
+	if !strings.Contains(out, bgPanel+fgDim+"x Split"+ansiReset) {
+		t.Fatal("expected 'x Split' to use subtle non-pill bgPanel+fgDim styling")
+	}
+}
+
+func TestRenderRulerExtremeViewEnd(t *testing.T) {
+	ruler := Rect{X: 0, Y: 0, W: 60, H: 1}
+	var b strings.Builder
+	renderRuler(&b, ruler, math.MaxInt64-10*time.Minute, math.MaxInt64, nil)
+	out := b.String()
+	if got := ansi.StringWidth(ansi.Strip(out)); got != ruler.W {
+		t.Fatalf("renderRuler width = %d, want %d", got, ruler.W)
+	}
+}
