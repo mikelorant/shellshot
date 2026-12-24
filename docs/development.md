@@ -84,10 +84,9 @@ when they differ; `make test` runs it too. It is a hash comparison, so it is fas
 ## Container image
 
 The `Dockerfile` builds shellshot in a container: it builds the Go binary with `CGO_ENABLED=0` on
-`golang:1.27-bookworm` and copies it into a `debian:bookworm-slim` image that runs as the non-root
-user `shellshot` (uid 1000) in `/work`. The image holds only the base image, the shellshot binary
-and that user, with no extra packages; `bash` comes from the base image and fonts are embedded in
-the binary.
+`golang:1.27-alpine` and copies it into an `alpine:3.25` image that runs as the non-root
+user `shellshot` (uid 1000) in `/work`. The image holds the base image, `bash`, the shellshot binary
+and that user; fonts are embedded in the binary.
 
 Prerequisite: Docker with BuildKit. Builds reuse cache mounts for the Go module and build caches.
 

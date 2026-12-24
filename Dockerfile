@@ -7,7 +7,7 @@
 # Works for linux/amd64 and linux/arm64 (each platform builds natively or under emulation).
 
 # ---- build: the shellshot binary, without cgo ----
-FROM golang:1.27-bookworm AS build
+FROM golang:1.27-alpine AS build
 
 ARG VERSION=dev
 
@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -o /out/shellshot ./cmd/shellshot
 
 # ---- runtime: the binary is static; fonts are embedded ----
-FROM debian:bookworm-slim
+FROM alpine:3.25
 
 ARG VERSION=dev
 ARG REVISION=unknown
@@ -35,9 +35,10 @@ LABEL org.opencontainers.image.title="shellshot" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
-# bash comes with the base image; the binary is static.
-RUN useradd --uid 1000 --create-home --shell /bin/bash shellshot \
- && install -d -o shellshot -g shellshot /work
+# The binary is static; bash is installed for interactive shells and scripts.
+RUN apk add --no-cache bash \
+ && adduser -D -u 1000 -h /home/shellshot -s /bin/bash shellshot \
+ && mkdir -p /work && chown shellshot:shellshot /work
 
 COPY --from=build /out/shellshot /usr/local/bin/shellshot
 COPY LICENSE NOTICE /usr/share/doc/shellshot/
