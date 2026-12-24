@@ -28,16 +28,17 @@ const (
 	enableMouse    = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
 	disableMouse   = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
 
-	defaultEditorFPS   = 30
-	defaultHistoryMax  = DefaultMaxHistory
-	dragRenderInterval = 33 * time.Millisecond
-	probeTimeout       = 150 * time.Millisecond
-	doubleClickWindow  = 400 * time.Millisecond
-	scrubStep          = 250 * time.Millisecond
-	scrubShiftStep     = time.Second
-	snapGridStep       = 50 * time.Millisecond
-	minZoom            = 1.0
-	maxZoom            = 16.0
+	defaultEditorFPS          = 30
+	defaultHistoryMax         = DefaultMaxHistory
+	dragRenderInterval        = 33 * time.Millisecond
+	probeTimeout              = 150 * time.Millisecond
+	doubleClickWindow         = 400 * time.Millisecond
+	viewportDoubleClickWindow = 400 * time.Millisecond
+	scrubStep                 = 250 * time.Millisecond
+	scrubShiftStep            = time.Second
+	snapGridStep              = 50 * time.Millisecond
+	minZoom                   = 1.0
+	maxZoom                   = 16.0
 )
 
 var speedCycle = []float64{0.5, 1.0, 2.0, 4.0}
@@ -76,14 +77,16 @@ type Editor struct {
 	drawerOpen   bool
 	quitPrompt   bool
 	helpOpen     bool
+	infoOpen     bool
 	renamePrompt RenamePrompt
 	statusToast  string
 	hoverButton  ButtonID
 	quit         bool
 
-	drag          DragState
-	lastClickSpan int
-	lastClickAt   time.Time
+	drag              DragState
+	lastClickSpan     int
+	lastClickAt       time.Time
+	lastViewportClick time.Time
 
 	layout     Layout
 	hitRegions []HitRegion
@@ -220,6 +223,9 @@ func (e *Editor) QuitPromptOpen() bool { return e.quitPrompt }
 // HelpOpen reports whether the keyboard shortcuts overlay is visible.
 func (e *Editor) HelpOpen() bool { return e.helpOpen }
 
+// InfoOpen reports whether the recording info overlay is visible.
+func (e *Editor) InfoOpen() bool { return e.infoOpen }
+
 // Dirty reports whether the document has unsaved edits.
 func (e *Editor) Dirty() bool { return e.doc.Dirty() }
 
@@ -230,10 +236,18 @@ func (e *Editor) Layout() Layout { return e.layout }
 func (e *Editor) ViewState() ViewState {
 	srcCols, srcRows := 0, 0
 	truncated := false
+	var activity []float64
+	var marks []Mark
 	if e.idx != nil {
 		srcCols = int(e.idx.Head.Cols)
 		srcRows = int(e.idx.Head.Rows)
 		truncated = e.idx.Truncated()
+		marks = e.idx.Marks
+		if trackW := e.layout.Track.W; trackW > 0 {
+			dur := max(0, e.doc.Duration)
+			vs, ve := normalizeViewWindow(dur, e.viewStart, e.viewEnd)
+			activity = e.idx.ActivityBuckets(trackW, vs, ve)
+		}
 	}
 	fileName := filepath.Base(e.opts.SrcPath)
 	if e.opts.SrcPath == "" {
@@ -263,6 +277,7 @@ func (e *Editor) ViewState() ViewState {
 		DrawerOpen:   e.drawerOpen,
 		QuitPrompt:   e.quitPrompt,
 		HelpOpen:     e.helpOpen,
+		InfoOpen:     e.infoOpen,
 		RenamePrompt: e.renamePrompt,
 		GraphicsMode: modeLabel,
 		StatusToast:  e.statusToast,
@@ -272,6 +287,8 @@ func (e *Editor) ViewState() ViewState {
 		SrcRows:      srcRows,
 		Truncated:    truncated,
 		HoverButton:  e.hoverButton,
+		Activity:     activity,
+		Marks:        marks,
 	}
 }
 
@@ -424,6 +441,18 @@ func (e *Editor) HandleKey(ev InputEvent) {
 		}
 		if ev.Key == KeyCtrlC {
 			e.helpOpen = false
+			e.requestQuit()
+		}
+		return
+	}
+	if e.infoOpen {
+		if ev.Key == KeyEsc {
+			e.infoOpen = false
+			e.kittyDirty = true
+			return
+		}
+		if ev.Key == KeyCtrlC {
+			e.infoOpen = false
 			e.requestQuit()
 		}
 		return
@@ -679,13 +708,23 @@ func (e *Editor) handleMousePress(ev MouseEvent) {
 		e.kittyDirty = true
 		return
 	}
+	if e.infoOpen {
+		e.infoOpen = false
+		e.lastViewportClick = time.Time{}
+		e.kittyDirty = true
+		return
+	}
 	if e.quitPrompt || e.renamePrompt.Active {
 		return
 	}
 
 	hit, ok := e.hitTest(ev.X, ev.Y)
 	if !ok {
+		e.lastViewportClick = time.Time{}
 		return
+	}
+	if hit.Kind != HitViewport {
+		e.lastViewportClick = time.Time{}
 	}
 	switch hit.Kind {
 	case HitButton:
@@ -715,6 +754,16 @@ func (e *Editor) handleMousePress(ev MouseEvent) {
 	case HitSpanRow:
 		e.selectSpan(hit.SpanIdx, true)
 	case HitViewport:
+		now := e.now()
+		if !e.lastViewportClick.IsZero() && now.Sub(e.lastViewportClick) <= viewportDoubleClickWindow {
+			e.lastViewportClick = time.Time{}
+			e.infoOpen = !e.infoOpen
+			if !e.infoOpen {
+				e.kittyDirty = true
+			}
+			return
+		}
+		e.lastViewportClick = now
 		e.togglePlay()
 	}
 }
@@ -1325,7 +1374,7 @@ func (e *Editor) frameDuration() time.Duration {
 }
 
 func (e *Editor) overlayCoversViewport() bool {
-	return e.helpOpen || e.layout.DrawerOpen
+	return e.helpOpen || e.infoOpen || e.layout.DrawerOpen
 }
 
 func (e *Editor) clampSelectedSpan() {

@@ -677,3 +677,145 @@ func TestEditorRunProcessesFinalBytesWithEOF(t *testing.T) {
 		t.Fatal("final byte '?' delivered alongside io.EOF was not processed before Run exited")
 	}
 }
+
+func TestEditorViewStatePopulatesActivityAndMarks(t *testing.T) {
+	t.Parallel()
+	src := writeTestRecording(t, "marks-activity.shot",
+		head.Head{Cols: 60, Rows: 20},
+		bin.WriterOptions{CoalesceTicks: 0},
+		0o600,
+		func(w *bin.Writer) {
+			_ = w.Output(0, []byte("hello world\r\n"))
+			_ = w.Mark(2*time.Second, "m1")
+			_ = w.Output(4*time.Second, bytes.Repeat([]byte("x"), 200))
+			_ = w.Mark(6*time.Second, "m2")
+			_ = w.Exit(8*time.Second, 0)
+		},
+	)
+	ed, idx := newTestEditor(t, Options{SrcPath: src, FPS: 10})
+	vs := ed.ViewState()
+
+	if len(vs.Activity) != ed.Layout().Track.W {
+		t.Fatalf("len(ViewState.Activity) = %d, want Track.W=%d", len(vs.Activity), ed.Layout().Track.W)
+	}
+	hasNonZero := false
+	for _, v := range vs.Activity {
+		if v > 0 {
+			hasNonZero = true
+			break
+		}
+	}
+	if !hasNonZero {
+		t.Error("expected non-zero activity bucket in ViewState.Activity")
+	}
+	if len(vs.Marks) != len(idx.Marks) || len(vs.Marks) != 2 {
+		t.Fatalf("ViewState.Marks = %+v, want 2 marks matching idx.Marks %+v", vs.Marks, idx.Marks)
+	}
+	for i := range idx.Marks {
+		if vs.Marks[i] != idx.Marks[i] {
+			t.Errorf("vs.Marks[%d] = %+v, want %+v", i, vs.Marks[i], idx.Marks[i])
+		}
+	}
+
+	nilEd := NewEditor(nil, Options{FPS: 10})
+	nilVS := nilEd.ViewState()
+	if nilVS.Activity != nil || nilVS.Marks != nil {
+		t.Errorf("nil Index ViewState Activity=%v Marks=%v, want nil", nilVS.Activity, nilVS.Marks)
+	}
+}
+
+func TestEditorViewportDoubleClickInfoOverlay(t *testing.T) {
+	t.Parallel()
+	ed, _ := newTestEditor(t, Options{FPS: 10})
+
+	clock := time.Unix(1000, 0)
+	ed.now = func() time.Time { return clock }
+
+	vp := findHit(t, ed, func(r HitRegion) bool { return r.Kind == HitViewport })
+	clickVP := func() {
+		ed.HandleMouse(MouseEvent{Action: MousePress, Button: MouseButtonLeft, X: vp.Rect.X + 1, Y: vp.Rect.Y + 1})
+	}
+
+	// Single click toggles play/pause without opening info overlay.
+	clickVP()
+	if !ed.Playing() {
+		t.Fatal("expected single viewport click to start playback")
+	}
+	if ed.InfoOpen() {
+		t.Fatal("single viewport click must not open info overlay")
+	}
+
+	// After the double-click window elapses, another single click toggles play/pause.
+	clock = clock.Add(viewportDoubleClickWindow + 50*time.Millisecond)
+	clickVP()
+	if ed.Playing() {
+		t.Fatal("expected delayed viewport click to pause playback")
+	}
+	if ed.InfoOpen() {
+		t.Fatal("delayed viewport click must not open info overlay")
+	}
+
+	// Two quick clicks toggle InfoOpen on without toggling play a second time.
+	clock = clock.Add(1 * time.Second)
+	clickVP()
+	playingAfterFirst := ed.Playing()
+	clock = clock.Add(150 * time.Millisecond)
+	clickVP()
+	if !ed.InfoOpen() {
+		t.Fatal("expected double-click on viewport to open info overlay")
+	}
+	if ed.Playing() != playingAfterFirst {
+		t.Fatal("second click of double-click must not toggle play/pause again")
+	}
+	if !ed.ViewState().InfoOpen {
+		t.Fatal("ViewState.InfoOpen should be true")
+	}
+	if rendered := ed.Render(); !strings.Contains(rendered, "Recording Info") {
+		t.Fatal("expected Render() output to contain Recording Info modal")
+	}
+
+	// Esc closes InfoOpen.
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyEsc})
+	if ed.InfoOpen() {
+		t.Fatal("expected Esc to close info overlay")
+	}
+
+	// Clicking anywhere (e.g. Play button) while InfoOpen closes it without firing the button.
+	clock = clock.Add(1 * time.Second)
+	clickVP()
+	clock = clock.Add(100 * time.Millisecond)
+	clickVP()
+	if !ed.InfoOpen() {
+		t.Fatal("expected second double-click to reopen info overlay")
+	}
+	playingBeforeClose := ed.Playing()
+	playBtn := findHit(t, ed, func(r HitRegion) bool { return r.Kind == HitButton && r.Button == BtnPlay })
+	ed.HandleMouse(MouseEvent{Action: MousePress, Button: MouseButtonLeft, X: playBtn.Rect.X, Y: playBtn.Rect.Y})
+	if ed.InfoOpen() {
+		t.Fatal("expected click anywhere to close info overlay")
+	}
+	if ed.Playing() != playingBeforeClose {
+		t.Fatal("click that closes info overlay must not fire underlying button")
+	}
+
+	// Modal precedence: QuitPrompt/RenamePrompt/HelpOpen block opening InfoOpen.
+	ed.quitPrompt = true
+	clock = clock.Add(1 * time.Second)
+	clickVP()
+	clock = clock.Add(100 * time.Millisecond)
+	clickVP()
+	if ed.InfoOpen() {
+		t.Fatal("viewport double-click must be ignored while quitPrompt is open")
+	}
+	ed.quitPrompt = false
+
+	ed.helpOpen = true
+	clock = clock.Add(1 * time.Second)
+	clickVP()
+	if ed.HelpOpen() {
+		t.Fatal("click should dismiss helpOpen")
+	}
+	if ed.InfoOpen() {
+		t.Fatal("dismissing helpOpen must not open info overlay")
+	}
+}

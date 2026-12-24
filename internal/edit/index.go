@@ -72,6 +72,12 @@ type IndexedFrame struct {
 	Snap snapshot.Snapshot
 }
 
+// Mark records a KindMark event captured during LoadIndex.
+type Mark struct {
+	At    time.Duration
+	Label string
+}
+
 // Index holds the preloaded metadata, initialized editable Doc, and a bounded
 // cache of deduplicated terminal snapshots for one .shot recording.
 type Index struct {
@@ -80,6 +86,7 @@ type Index struct {
 	Theme *head.Theme
 	Meta  map[string]string
 	Doc   *Doc
+	Marks []Mark
 
 	frames      []IndexedFrame
 	duration    time.Duration
@@ -92,6 +99,7 @@ type tailSpanSource struct {
 	r         *bin.Reader
 	tail      spanplan.Tail
 	activity  activityHistogram
+	marks     []Mark
 	truncated bool
 }
 
@@ -112,6 +120,12 @@ func (s *tailSpanSource) Next() (bin.Event, error) {
 	}
 	if ev.Kind == event.KindOut && len(ev.Data) > 0 {
 		s.activity.add(ev.At, len(ev.Data))
+	}
+	if ev.Kind == event.KindMark {
+		s.marks = append(s.marks, Mark{
+			At:    ev.At,
+			Label: string(ev.Data),
+		})
 	}
 	return ev, nil
 }
@@ -219,6 +233,7 @@ func LoadIndex(path string, fps int) (*Index, error) {
 		Theme:       theme,
 		Meta:        meta,
 		Doc:         doc,
+		Marks:       ts.marks,
 		frames:      cached,
 		duration:    doc.Duration,
 		activity:    ts.activity,

@@ -645,3 +645,44 @@ func TestActivityBucketsEdgeCases(t *testing.T) {
 		t.Errorf("folded histogram sum=%d total=%d, want 34", sum, fold.total)
 	}
 }
+
+func TestLoadIndexCapturesMarksInOrder(t *testing.T) {
+	t.Parallel()
+
+	hd := head.Head{
+		Cols:   80,
+		Rows:   24,
+		TickNS: head.DefaultTickNS,
+	}
+	want := []Mark{
+		{At: 500 * time.Millisecond, Label: "start"},
+		{At: 2 * time.Second, Label: "checkpoint é"},
+		{At: 4500 * time.Millisecond, Label: ""},
+	}
+	path := writeTestRecording(t, "marks.shot", hd, bin.WriterOptions{CoalesceTicks: 0}, 0o644, func(w *bin.Writer) {
+		if err := w.Output(0, []byte("boot\r\n")); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range want {
+			if err := w.Mark(m.At, m.Label); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Exit(6*time.Second, 0); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	idx, err := LoadIndex(path, 30)
+	if err != nil {
+		t.Fatalf("LoadIndex() error = %v", err)
+	}
+	if len(idx.Marks) != len(want) {
+		t.Fatalf("len(idx.Marks) = %d, want %d (%+v)", len(idx.Marks), len(want), idx.Marks)
+	}
+	for i, w := range want {
+		if idx.Marks[i] != w {
+			t.Errorf("idx.Marks[%d] = %+v, want %+v", i, idx.Marks[i], w)
+		}
+	}
+}

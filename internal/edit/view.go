@@ -127,6 +127,10 @@ type ViewState struct {
 	// Activity holds optional normalized output-activity values in [0, 1],
 	// typically one bucket per column of layout.Track.W. Nil or empty is safe.
 	Activity []float64
+	// Marks holds optional KindMark event markers rendered on the timeline ruler.
+	Marks []Mark
+	// InfoOpen displays the centered recording-info modal overlay when true.
+	InfoOpen bool
 }
 
 type styledSeg struct {
@@ -185,6 +189,8 @@ func RenderChrome(layout Layout, st ViewState) (string, []HitRegion) {
 
 	if st.HelpOpen {
 		renderHelpModal(&b, layout)
+	} else if st.InfoOpen {
+		renderInfoOverlay(&b, layout, st, dur, kept, trimIn, trimOut, spans)
 	}
 
 	b.WriteString(ansiReset)
@@ -657,19 +663,20 @@ func renderTimeline(
 	// Always clear every interior row with bgPanel so stale glyphs (e.g. │) never linger.
 	drawBox(b, tl, title, fgBorder, fgBlue, bgPanel)
 
-	renderRuler(b, layout.Ruler, viewStart, viewEnd)
+	renderRuler(b, layout.Ruler, viewStart, viewEnd, st.Marks)
 	renderTrack(b, layout, st, dur, trimIn, trimOut, viewStart, viewEnd, spans, hits)
 	renderSceneLane(b, layout, st, viewStart, viewEnd, spans, hits)
 	renderActionStrip(b, layout, st, trimIn, trimOut, spans, hits)
 }
 
-func renderRuler(b *strings.Builder, ruler Rect, viewStart, viewEnd time.Duration) {
+func renderRuler(b *strings.Builder, ruler Rect, viewStart, viewEnd time.Duration, marks []Mark) {
 	if ruler.Empty() {
 		return
 	}
 	buf := make([]rune, ruler.W)
 	isLabel := make([]bool, ruler.W)
 	isMajor := make([]bool, ruler.W)
+	isMark := make([]bool, ruler.W)
 	for i := range buf {
 		buf[i] = ' '
 	}
@@ -719,6 +726,18 @@ func renderRuler(b *strings.Builder, ruler Rect, viewStart, viewEnd time.Duratio
 			}
 			lastLabelEnd = col + len(lrunes)
 		}
+
+		for _, m := range marks {
+			if m.At < viewStart || m.At > viewEnd {
+				continue
+			}
+			col := TimeToCol(m.At, ruler, viewStart, viewEnd) - ruler.X
+			if col < 0 || col >= ruler.W || isLabel[col] {
+				continue
+			}
+			buf[col] = '◆'
+			isMark[col] = true
+		}
 	} else {
 		for i, r := range []rune("0s") {
 			if i < ruler.W {
@@ -733,6 +752,8 @@ func renderRuler(b *strings.Builder, ruler Rect, viewStart, viewEnd time.Duratio
 	for i, ch := range buf {
 		var style string
 		switch {
+		case isMark[i]:
+			style = bgPanel + fgCyan
 		case isLabel[i]:
 			style = bgPanel + fgMuted
 		case isMajor[i]:
@@ -1632,6 +1653,11 @@ func renderFooter(b *strings.Builder, layout Layout, st ViewState) {
 			{"?", "Close help", false},
 			{"Esc", "Close help", false},
 		}
+	case st.InfoOpen:
+		pairs = []hintPair{
+			{"Esc", "Close info", false},
+			{"Click", "Close info", false},
+		}
 	case layout.Mode == LayoutCompact:
 		pairs = []hintPair{
 			{"Spc", "play", false},
@@ -1782,6 +1808,78 @@ func renderHelpModal(b *strings.Builder, layout Layout) {
 	}
 	if h >= len(rows)+4 {
 		hint := "Press ? or Esc to close"
+		hw := ansi.StringWidth(hint)
+		padL := max(0, (innerW-hw)/2)
+		padR := max(0, innerW-hw-padL)
+		moveTo(b, x+1, y+h-2)
+		b.WriteString(bgPanel + strings.Repeat(" ", padL) + fgDim + hint + strings.Repeat(" ", padR) + ansiReset)
+	}
+}
+
+func renderInfoOverlay(
+	b *strings.Builder,
+	layout Layout,
+	st ViewState,
+	dur, kept, trimIn, trimOut time.Duration,
+	spans []SpanItem,
+) {
+	fileName := st.FileName
+	if fileName == "" {
+		fileName = "untitled.shot"
+	}
+	dims := "—"
+	if st.SrcCols > 0 && st.SrcRows > 0 {
+		dims = fmt.Sprintf("%d×%d", st.SrcCols, st.SrcRows)
+	}
+	mode := st.GraphicsMode
+	if mode == "" {
+		mode = "text"
+	}
+	sceneCount, hiddenCount := 0, 0
+	for _, s := range spans {
+		if s.Type == event.SpanHidden {
+			hiddenCount++
+		} else {
+			sceneCount++
+		}
+	}
+	type infoRow struct {
+		label string
+		val   string
+	}
+	rows := []infoRow{
+		{"File    ", fileName},
+		{"Duration", fmt.Sprintf("%s (kept %s)", formatShortDuration(dur), formatShortDuration(kept))},
+		{"Size    ", dims},
+		{"Graphics", mode},
+		{"Trim    ", fmt.Sprintf("%s → %s", formatClock(trimIn), formatClock(trimOut))},
+		{"Counts  ", fmt.Sprintf("%d scenes · %d hidden · %d marks", sceneCount, hiddenCount, len(st.Marks))},
+	}
+	area := layout.PreviewInner
+	if area.W < 30 || area.H < len(rows)+4 {
+		area = Rect{X: 0, Y: 0, W: layout.Cols, H: layout.Rows}
+	}
+	w := min(area.W-2, 58)
+	h := min(area.H-2, len(rows)+4)
+	if w < 24 || h < 6 {
+		return
+	}
+	x := area.X + (area.W-w)/2
+	y := area.Y + (area.H-h)/2
+	box := Rect{X: x, Y: y, W: w, H: h}
+	drawBox(b, box, "Recording Info", fgBlue, fgBright, bgPanel)
+	innerW := w - 2
+	for i := 0; i < h-4 && i < len(rows); i++ {
+		moveTo(b, x+1, y+1+i)
+		prefix := " " + rows[i].label + "  "
+		valBudget := max(0, innerW-ansi.StringWidth(prefix))
+		val := fitPlain(rows[i].val, valBudget)
+		pad := max(0, innerW-ansi.StringWidth(prefix)-ansi.StringWidth(val))
+		b.WriteString(bgPanel + ansiBold + fgBlue + prefix + ansiReset +
+			bgPanel + fgText + val + strings.Repeat(" ", pad) + ansiReset)
+	}
+	if h >= len(rows)+4 {
+		hint := "Esc or click to close"
 		hw := ansi.StringWidth(hint)
 		padL := max(0, (innerW-hw)/2)
 		padR := max(0, innerW-hw-padL)

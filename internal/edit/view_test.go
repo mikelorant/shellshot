@@ -458,6 +458,118 @@ func TestRenderChromeShowHiddenAndDirtySave(t *testing.T) {
 	}
 }
 
+func TestRenderChromeRulerMarks(t *testing.T) {
+	doc := sampleDoc()
+	st := sampleState(doc)
+	layout := ComputeLayout(120, 36, false)
+	st.ViewStart = 2 * time.Second
+	st.ViewEnd = 8 * time.Second
+	// In [2s, 8s] across ~118 cols, 500ms labels land on half-seconds; 3.25s is
+	// strictly between labels and 2s sits on a label.
+	st.Marks = []Mark{
+		{At: 500 * time.Millisecond, Label: "before"},
+		{At: 2 * time.Second, Label: "on-label"},
+		{At: 3250 * time.Millisecond, Label: "mid"},
+		{At: 10 * time.Second, Label: "after"},
+	}
+
+	out, _ := RenderChrome(layout, st)
+	grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+	assertRoundedBox(t, grid, "Timeline", layout.Timeline)
+
+	// In-range non-label mark must appear at its mapped column.
+	wantCol := TimeToCol(3250*time.Millisecond, layout.Ruler, st.ViewStart, st.ViewEnd)
+	if got := grid[layout.Ruler.Y][wantCol]; got != '◆' {
+		t.Errorf("ruler cell at 3.25s (col %d) = %q, want '◆'", wantCol, got)
+	}
+	// Label at 2s must remain readable (not overwritten by '◆').
+	labelCol := TimeToCol(2*time.Second, layout.Ruler, st.ViewStart, st.ViewEnd)
+	if got := grid[layout.Ruler.Y][labelCol]; got != '2' {
+		t.Errorf("ruler label at 2s (col %d) = %q, want '2'", labelCol, got)
+	}
+	// Exactly one diamond should be rendered (out-of-range marks omitted, label preserved).
+	diamonds := 0
+	for x := layout.Ruler.X; x < layout.Ruler.X+layout.Ruler.W; x++ {
+		if grid[layout.Ruler.Y][x] == '◆' {
+			diamonds++
+		}
+	}
+	if diamonds != 1 {
+		t.Errorf("ruler diamond count = %d, want 1", diamonds)
+	}
+	// Mark must be styled in cyan (#7dcfff).
+	if !strings.Contains(out, fgCyan+"◆") {
+		t.Error("expected cyan foreground styling on ruler mark indicator '◆'")
+	}
+}
+
+func TestRenderChromeInfoOverlay(t *testing.T) {
+	doc := sampleDoc()
+	st := sampleState(doc)
+	st.Marks = []Mark{
+		{At: 1 * time.Second, Label: "m1"},
+		{At: 5 * time.Second, Label: "m2"},
+	}
+	layout := ComputeLayout(120, 36, false)
+
+	// Closed: PreviewInner must remain untouched.
+	outClosed, _ := RenderChrome(layout, st)
+	gridClosed := renderVirtualGrid(outClosed, layout.Cols, layout.Rows, '·')
+	for y := layout.PreviewInner.Y; y < layout.PreviewInner.Y+layout.PreviewInner.H; y++ {
+		for x := layout.PreviewInner.X; x < layout.PreviewInner.X+layout.PreviewInner.W; x++ {
+			if gridClosed[y][x] != '·' {
+				t.Fatalf("PreviewInner modified with InfoOpen=false at (%d,%d): %q", x, y, gridClosed[y][x])
+			}
+		}
+	}
+
+	// Open: modal displays recording metadata centered inside PreviewInner.
+	st.InfoOpen = true
+	outOpen, _ := RenderChrome(layout, st)
+	assertSyncWrapped(t, outOpen)
+	plain := ansi.Strip(outOpen)
+	for _, want := range []string{
+		"Recording Info",
+		"demo.shot",
+		formatShortDuration(doc.Duration),
+		formatShortDuration(doc.KeptDuration()),
+		"80×24",
+		"Kitty",
+		formatClock(doc.Trim.In),
+		formatClock(doc.Trim.EffectiveOut(doc.Duration)),
+		"3 scenes · 1 hidden · 2 marks",
+		"Esc or click to close",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("InfoOpen modal missing %q", want)
+		}
+	}
+	// Verify modal rounded box sits inside PreviewInner.
+	gridOpen := renderVirtualGrid(outOpen, layout.Cols, layout.Rows, ' ')
+	foundBox := false
+	for y := layout.PreviewInner.Y; y < layout.PreviewInner.Y+layout.PreviewInner.H; y++ {
+		for x := layout.PreviewInner.X; x < layout.PreviewInner.X+layout.PreviewInner.W; x++ {
+			if gridOpen[y][x] == '╭' {
+				foundBox = true
+			}
+		}
+	}
+	if !foundBox {
+		t.Error("expected rounded Recording Info modal box inside PreviewInner")
+	}
+
+	// HelpOpen takes precedence over InfoOpen.
+	st.HelpOpen = true
+	outBoth, _ := RenderChrome(layout, st)
+	plainBoth := ansi.Strip(outBoth)
+	if !strings.Contains(plainBoth, "Keyboard Shortcuts") {
+		t.Error("expected HelpOpen to render Keyboard Shortcuts when both HelpOpen and InfoOpen are true")
+	}
+	if strings.Contains(plainBoth, "Recording Info") {
+		t.Error("expected HelpOpen to take precedence over Recording Info")
+	}
+}
+
 func assertRoundedBox(t *testing.T, grid [][]rune, name string, r Rect) {
 	t.Helper()
 	if r.W < 2 || r.H < 2 {
