@@ -179,7 +179,7 @@ Available Commands:
   version     Print the shellshot version
 
 Flags:
-  -h, --help   help for shellshot
+  -h, --help[=true|false]   help for shellshot
 
 Use "shellshot [command] --help" for more information about a command.
 ```
@@ -198,18 +198,18 @@ Usage:
        shellshot record --script FILE [--list] [--watch] [-o file] [--cols N] [--rows N] [--record-input] [flags]
 
 Flags:
-      --coalesce duration    merge output events closer together than this (0 keeps every read separate)
-      --codec string         block compression: none, flate or zstd (default "zstd")
-      --cols int             terminal width in cells
-  -c, --command string       shell command string to run with $SHELL -c
-  -h, --help                 help for record
-      --ignore-exit-status   exit 0 even if the command exits non-zero
-      --list                 with --script: print the plan and its estimated duration, run nothing
-  -o, --output string        recording file (default shellshot-YYYYMMDD-HHMMSS.shot)
-      --record-input         also record the keystrokes sent to the command
-      --rows int             terminal height in cells
-      --script FILE          run the script FILE and record it instead of an interactive shell
-      --watch                with --script: show the terminal output on stdout while the script runs
+      --coalesce duration                 merge output events closer together than this (0 keeps every read separate)
+      --codec string                      block compression: none, flate or zstd (default "zstd")
+      --cols int                          terminal width in cells
+  -c, --command string                    shell command string to run with $SHELL -c
+  -h, --help[=true|false]                 help for record
+      --ignore-exit-status[=true|false]   exit 0 even if the command exits non-zero
+      --list[=true|false]                 with --script: print the plan and its estimated duration, run nothing
+  -o, --output string                     recording file (default shellshot-YYYYMMDD-HHMMSS.shot)
+      --record-input[=true|false]         also record the keystrokes sent to the command
+      --rows int                          terminal height in cells
+      --script FILE                       run the script FILE and record it instead of an interactive shell
+      --watch[=true|false]                with --script: show the terminal output on stdout while the script runs
 ```
 
 ### replay
@@ -221,17 +221,17 @@ Usage:
   shellshot replay FILE [--speed f] [--idle-limit d] [--keep-leading-blank] [--show-hidden] [--no-hints] [--fps n] [--clear] [--no-crop] [-q] [--color auto|always|never] [flags]
 
 Flags:
-      --clear                 clear the screen before each frame (default: only when stdout is a terminal)
-      --color string          colour output: auto (terminal and NO_COLOR unset), always or never (default "auto")
-      --fps int               frame sampling rate in frames per second (default 60)
-  -h, --help                  help for replay
-      --idle-limit duration   longest pause between frames, before --speed (0 for no limit); when given, replaces the idle limit of every scene (default 2s)
-      --keep-leading-blank    keep a blank screen at the start of the animation
-      --no-crop               do not crop frames larger than the terminal (they scroll and wrap on every redraw)
-      --no-hints              ignore the speed, idle and hold hints stored in the recording's scenes (hidden spans are still cut)
-  -q, --quiet                 do not print the summary shown on stderr after a replay that draws in place
-      --show-hidden           play hidden spans like the rest of the recording instead of cutting them
-      --speed float           playback speed multiplier (2 plays twice as fast); when given, replaces the speed of every scene (default 1)
+      --clear[=true|false]                clear the screen before each frame (default: only when stdout is a terminal)
+      --color string                      colour output: auto (terminal and NO_COLOR unset), always or never (default "auto")
+      --fps int                           frame sampling rate in frames per second (default 60)
+  -h, --help[=true|false]                 help for replay
+      --idle-limit duration               longest pause between frames, before --speed (0 for no limit); when given, replaces the idle limit of every scene (default 2s)
+      --keep-leading-blank[=true|false]   keep a blank screen at the start of the animation
+      --no-crop[=true|false]              do not crop frames larger than the terminal (they scroll and wrap on every redraw)
+      --no-hints[=true|false]             ignore the speed, idle and hold hints stored in the recording's scenes (hidden spans are still cut)
+  -q, --quiet[=true|false]                do not print the summary shown on stderr after a replay that draws in place
+      --show-hidden[=true|false]          play hidden spans like the rest of the recording instead of cutting them
+      --speed float                       playback speed multiplier (2 plays twice as fast); when given, replaces the speed of every scene (default 1)
 ```
 
 ### export
@@ -243,35 +243,35 @@ Usage:
   shellshot export FILE [-o OUT.png] [flags]
 
 Flags:
-      --adjust-cell-height string   change the cell height after --scale, in pixels or percent; text stays vertically centred, like Ghostty's adjust-cell-height; the result must be 1 px to 10x the font cell (default "0")
-      --adjust-cell-width string    change the cell width after --scale, in pixels (-1, 2) or percent (-7%), like Ghostty's adjust-cell-width; the result must be 1 px to 10x the font cell (default "0")
-      --cursor string               cursor shape: block, bar, underline or none (default "block")
-      --emoji-font file             COLR v0 or CBDT/CBLC colour emoji font file, tried before the --emoji-set fonts for every emoji (png, gif, webp, and svg with --svg-emoji image)
-      --emoji-set string            colour emoji artwork (png, gif, webp, and svg with --svg-emoji image): apple or noto. apple draws Apple Color Emoji, whose artwork belongs to Apple Inc. and is not open source, and takes the few emoji it lacks from Noto. noto draws Noto Color Emoji only (SIL OFL 1.1): the licence-clean choice for exports you share (default "apple")
-      --fallback-font file          TTF/OTF/TTC file for glyphs the built-in fonts lack (repeatable; tried in order, after the built-in fonts)
-      --font-size float             font size in pixels, before --scale (12 matches Ghostty font-size = 12 on a 2x display with --scale 2) (default 15)
-      --format string               output format: png, gif, svg, webp (default: from the extension of -o, else png)
-      --fps int                     frame sampling rate in frames per second (default 60)
-      --frame string                write one frame as a still instead of the animation (svg only): first, last, or a time on the output clock such as 1.5s
-      --gif-colors int              gif: largest number of picture colours in the palette (2 to 255; one more entry is transparent) (default 255)
-      --gif-dither                  gif: dither when the animation has more colours than the palette (adds noise, so files grow)
-  -h, --help                        help for export
-      --hold duration               how long the final frame stays on screen; when given, scene holds are ignored (without it a scene hold is added to this one where a scene ends) (default 2s)
-      --idle-limit duration         longest pause between frames, before --speed (0 for no limit); when given, replaces the idle limit of every scene (default 2s)
-      --keep-leading-blank          keep a blank screen at the start of the animation
-      --loops int                   number of times the animation plays (0 for forever)
-      --min-delay duration          shortest frame delay; shorter frames are merged into the previous one (0 to keep all) (default 20ms)
-      --no-hints                    ignore the speed, idle and hold hints stored in the recording's scenes (hidden spans are still cut)
-  -o, --output string               output file, written as-is (default: FILE with the extension of the format, .png for png)
-      --padding int                 border around the screen in pixels (at least 1), before --scale (default 8)
-      --poster string               png only: the frame viewers without animation support show (Preview, Quick Look, chat previews): first, last, none or a time such as 12s on the output clock. A poster other than the first frame adds one full frame to the file (default "last")
-      --scale int                   integer scale factor for font size and padding (default 1)
-      --show-hidden                 render hidden spans like the rest of the recording instead of cutting them
-      --speed float                 playback speed multiplier (2 plays twice as fast); when given, replaces the speed of every scene (default 1)
-      --svg-emoji string            how svg draws emoji: text (small, drawn by the viewer's emoji font, so the artwork varies; --emoji-set and --emoji-font are ignored) or image (embedded PNG images from the --emoji-set and --emoji-font fonts, the same everywhere but larger) (default "text")
-      --svg-text string             how svg draws text: text (small, selectable, drawn in the viewer's monospace font) or paths (glyph outlines of the built-in fonts, exact but larger) (default "text")
-      --system-fonts                also use installed CJK and symbol fonts (macOS and Linux font folders); the output then depends on this machine's fonts
-      --theme string                built-in theme name (dark, light) or a theme JSON file (default: dark)
+      --adjust-cell-height string         change the cell height after --scale, in pixels or percent; text stays vertically centred, like Ghostty's adjust-cell-height; the result must be 1 px to 10x the font cell (default "0")
+      --adjust-cell-width string          change the cell width after --scale, in pixels (-1, 2) or percent (-7%), like Ghostty's adjust-cell-width; the result must be 1 px to 10x the font cell (default "0")
+      --cursor string                     cursor shape: block, bar, underline or none (default "block")
+      --emoji-font file                   COLR v0 or CBDT/CBLC colour emoji font file, tried before the --emoji-set fonts for every emoji (png, gif, webp, and svg with --svg-emoji image)
+      --emoji-set string                  colour emoji artwork (png, gif, webp, and svg with --svg-emoji image): apple or noto. apple draws Apple Color Emoji, whose artwork belongs to Apple Inc. and is not open source, and takes the few emoji it lacks from Noto. noto draws Noto Color Emoji only (SIL OFL 1.1): the licence-clean choice for exports you share (default "apple")
+      --fallback-font file                TTF/OTF/TTC file for glyphs the built-in fonts lack (repeatable; tried in order, after the built-in fonts)
+      --font-size float                   font size in pixels, before --scale (12 matches Ghostty font-size = 12 on a 2x display with --scale 2) (default 15)
+      --format string                     output format: png, gif, svg, webp (default: from the extension of -o, else png)
+      --fps int                           frame sampling rate in frames per second (default 60)
+      --frame string                      write one frame as a still instead of the animation (svg only): first, last, or a time on the output clock such as 1.5s
+      --gif-colors int                    gif: largest number of picture colours in the palette (2 to 255; one more entry is transparent) (default 255)
+      --gif-dither[=true|false]           gif: dither when the animation has more colours than the palette (adds noise, so files grow)
+  -h, --help[=true|false]                 help for export
+      --hold duration                     how long the final frame stays on screen; when given, scene holds are ignored (without it a scene hold is added to this one where a scene ends) (default 2s)
+      --idle-limit duration               longest pause between frames, before --speed (0 for no limit); when given, replaces the idle limit of every scene (default 2s)
+      --keep-leading-blank[=true|false]   keep a blank screen at the start of the animation
+      --loops int                         number of times the animation plays (0 for forever)
+      --min-delay duration                shortest frame delay; shorter frames are merged into the previous one (0 to keep all) (default 20ms)
+      --no-hints[=true|false]             ignore the speed, idle and hold hints stored in the recording's scenes (hidden spans are still cut)
+  -o, --output string                     output file, written as-is (default: FILE with the extension of the format, .png for png)
+      --padding int                       border around the screen in pixels (at least 1), before --scale (default 8)
+      --poster string                     png only: the frame viewers without animation support show (Preview, Quick Look, chat previews): first, last, none or a time such as 12s on the output clock. A poster other than the first frame adds one full frame to the file (default "last")
+      --scale int                         integer scale factor for font size and padding (default 1)
+      --show-hidden[=true|false]          render hidden spans like the rest of the recording instead of cutting them
+      --speed float                       playback speed multiplier (2 plays twice as fast); when given, replaces the speed of every scene (default 1)
+      --svg-emoji string                  how svg draws emoji: text (small, drawn by the viewer's emoji font, so the artwork varies; --emoji-set and --emoji-font are ignored) or image (embedded PNG images from the --emoji-set and --emoji-font fonts, the same everywhere but larger) (default "text")
+      --svg-text string                   how svg draws text: text (small, selectable, drawn in the viewer's monospace font) or paths (glyph outlines of the built-in fonts, exact but larger) (default "text")
+      --system-fonts[=true|false]         also use installed CJK and symbol fonts (macOS and Linux font folders); the output then depends on this machine's fonts
+      --theme string                      built-in theme name (dark, light) or a theme JSON file (default: dark)
 ```
 
 ## 📜 Scripting [⭡](#shellshot)
