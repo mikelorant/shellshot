@@ -8,52 +8,26 @@ import (
 	emu "charm.land/cvt"
 
 	"github.com/mikelorant/shellshot/internal/script/keys"
-	"github.com/mikelorant/shellshot/internal/vt"
 )
 
-// ErrEncoderClosed is returned by every KeyEncoder method called after Close.
-var ErrEncoderClosed = errors.New("cvt: key encoder is closed")
-
-// KeyEncoder turns key chords and typed text into the bytes a program running
-// in a Terminal expects on its input. Chords follow the terminal's modes as
-// they are when Encode is called (application cursor keys, the Kitty keyboard
-// protocol, ...), so vim, less or fish switching modes between two presses is
-// handled.
+// EncodeKey returns the bytes that pressing c sends, given the terminal's
+// current modes. The result is a fresh slice owned by the caller.
 //
-// A KeyEncoder is bound to the Terminal it was created for and is NOT safe for
-// concurrent use. It must be used from the goroutine that writes to the
-// terminal (the session loop), and only after all pending program output has
+// Chords follow the terminal's modes as they are when EncodeKey is called
+// (application cursor keys, the Kitty keyboard protocol, ...), so vim, less or
+// fish switching modes between two presses is handled. Like every Terminal
+// method, it is NOT safe for concurrent use and must be called from the
+// goroutine that writes to the terminal, after all pending program output has
 // been written to it.
-type KeyEncoder struct {
-	term   *terminal
-	closed bool
-}
-
-// NewKeyEncoder creates the key encoder for t, which must be a terminal made
-// by New or NewAnswering. It holds no resources of its own.
-func NewKeyEncoder(t vt.Terminal) (*KeyEncoder, error) {
-	term, ok := t.(*terminal)
-	if !ok || term == nil {
-		return nil, fmt.Errorf("cvt: key encoder needs a terminal made by cvt.New, got %T", t)
-	}
-	if term.closed {
-		return nil, ErrClosed
-	}
-	return &KeyEncoder{term: term}, nil
-}
-
-// Encode returns the bytes that pressing c sends, given the terminal's current
-// modes. The result is a fresh slice owned by the caller.
 //
 // A nil result with a nil error means cvt sends no bytes for the chord, as for
 // ctrl+tab or ctrl+esc. The shellshot script driver (lazyKeys.Encode in
 // internal/cli) turns that into an error, so the press fails with a KeyEncode
 // script error instead of sending nothing.
 //
-// It returns ErrClosed if the terminal is closed and ErrEncoderClosed if the
-// encoder is.
-func (k *KeyEncoder) Encode(c keys.Chord) ([]byte, error) {
-	if err := k.usable(); err != nil {
+// It returns ErrClosed if the terminal is closed.
+func (t *Terminal) EncodeKey(c keys.Chord) ([]byte, error) {
+	if err := t.usable(); err != nil {
 		return nil, err
 	}
 	entry, ok := keyTable[c.Key]
@@ -74,7 +48,7 @@ func (k *KeyEncoder) Encode(c keys.Chord) ([]byte, error) {
 		}
 		ev.Text = string(typed)
 	}
-	if out := k.term.encodeKey(ev); len(out) > 0 {
+	if out := t.encodeKey(ev); len(out) > 0 {
 		return out, nil
 	}
 	return nil, nil
@@ -92,8 +66,10 @@ func typesText(mods keys.Mods) bool {
 // every terminal mode, with each newline sent as Enter (CR, 0x0D). "\r\n"
 // counts as one newline. An empty s gives nil, nil. The result is a fresh
 // slice. s must be valid UTF-8.
-func (k *KeyEncoder) EncodeText(s string) ([]byte, error) {
-	if err := k.usable(); err != nil {
+//
+// It returns ErrClosed if the terminal is closed.
+func (t *Terminal) EncodeText(s string) ([]byte, error) {
+	if err := t.usable(); err != nil {
 		return nil, err
 	}
 	if !utf8.ValidString(s) {
@@ -116,14 +92,11 @@ func (k *KeyEncoder) EncodeText(s string) ([]byte, error) {
 	return out, nil
 }
 
-// Close marks the encoder closed. It is safe to call more than once.
-func (k *KeyEncoder) Close() { k.closed = true }
-
-func (k *KeyEncoder) usable() error {
-	if k.closed {
-		return ErrEncoderClosed
+func (t *Terminal) usable() error {
+	if t == nil {
+		return errors.New("cvt: terminal is nil")
 	}
-	if k.term.closed {
+	if t.closed {
 		return ErrClosed
 	}
 	return nil

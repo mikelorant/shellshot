@@ -9,6 +9,7 @@ import (
 	"github.com/mikelorant/shellshot/internal/recording/bin/event"
 	"github.com/mikelorant/shellshot/internal/script/keys"
 	"github.com/mikelorant/shellshot/internal/script/run"
+	"github.com/mikelorant/shellshot/internal/vt"
 	"github.com/mikelorant/shellshot/internal/vt/cvt"
 )
 
@@ -145,11 +146,26 @@ func TestScriptDriverForwardsChildExitAndOpenSpans(t *testing.T) {
 
 func TestLazyKeysNeedTheTerminal(t *testing.T) {
 	t.Parallel()
-	h := &termHolder{}
-	k := &lazyKeys{holder: h}
-	defer k.close()
-	if _, err := k.EncodeText("x"); err == nil {
-		t.Error("EncodeText before the terminal exists succeeded, want an error")
+	var typedNil *cvt.Terminal
+	for name, term := range map[string]vt.Terminal{
+		"nil":      nil,
+		"typedNil": typedNil,
+		"foreign":  struct{ vt.Terminal }{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			k := &lazyKeys{holder: &termHolder{term: term}}
+			if _, err := k.EncodeText("x"); err == nil {
+				t.Error("EncodeText without a cvt terminal succeeded, want an error")
+			}
+			chord, err := keys.Parse("up")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := k.Encode(chord); err == nil {
+				t.Error("Encode without a cvt terminal succeeded, want an error")
+			}
+		})
 	}
 }
 
@@ -165,7 +181,6 @@ func TestLazyKeysEncodeWithTheCapturedTerminal(t *testing.T) {
 		t.Fatal("termHolder did not keep the terminal made by the factory")
 	}
 	k := &lazyKeys{holder: h}
-	defer k.close()
 
 	chord, err := keys.Parse("up")
 	if err != nil {

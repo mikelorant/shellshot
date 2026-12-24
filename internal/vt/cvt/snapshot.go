@@ -17,7 +17,7 @@ var resetSynchronizedOutput = []byte("\x1b[?2026l")
 // cursor and the title. See the package documentation for how blanks are
 // trimmed. Spans is nil when no line has styling and Widths is nil when every
 // rune is one cell. The result owns all of its memory.
-func (t *terminal) Snapshot() (snapshot.Snapshot, error) {
+func (t *Terminal) Snapshot() (snapshot.Snapshot, error) {
 	if t.closed {
 		return snapshot.Snapshot{}, ErrClosed
 	}
@@ -78,7 +78,7 @@ type rowLayout struct {
 // runes to keep, which is the text without its trailing spaces, or more when
 // blank cells after it render something (see rendersOnBlank), in which case it
 // ends after the last such cell. Spans and widths are clipped at keep.
-func (t *terminal) readRow(y int, runes []rune) ([]rune, rowLayout) {
+func (t *Terminal) readRow(y int, runes []rune) ([]rune, rowLayout) {
 	var layout rowLayout
 	visibleEnd := 0
 	for x := 0; x < t.cols; x++ {

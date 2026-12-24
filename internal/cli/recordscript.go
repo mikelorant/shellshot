@@ -250,7 +250,6 @@ func runScript(cmd *cobra.Command, so scriptOptions, ro recordOptions, wopts bin
 
 	holder := &termHolder{}
 	encoder := &lazyKeys{holder: holder}
-	defer encoder.close()
 	exec, err := run.New(plan, run.Deps{Keys: encoder, File: so.File, OnProgress: observe})
 	if err != nil {
 		return fmt.Errorf("prepare script: %w", err)

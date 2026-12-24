@@ -25,10 +25,10 @@ var barrier = []byte("\x1b_shellshot-barrier\x1b\\")
 
 var _ vt.Factory = New
 
-// terminal is a vt.Terminal backed by a cvt emulator. The emulator sends
+// Terminal is a vt.Terminal backed by a cvt emulator. The emulator sends
 // replies to the program through an unbuffered pipe that must be read, so a
 // goroutine drains it for the life of the terminal.
-type terminal struct {
+type Terminal struct {
 	emu        *emu.Emulator
 	cols, rows int
 	title      string
@@ -59,7 +59,7 @@ func newTerminal(cols, rows int, reply func([]byte)) (vt.Terminal, error) {
 		return nil, err
 	}
 
-	t := &terminal{
+	t := &Terminal{
 		emu:     emu.NewEmulator(cols, rows),
 		cols:    cols,
 		rows:    rows,
@@ -85,7 +85,7 @@ func checkSize(cols, rows int) error {
 // drain reads everything the emulator sends to the program, which would block
 // Write at the first query otherwise. Replies go to t.reply in order; the
 // bytes before each barrier are handed over before the barrier is signalled.
-func (t *terminal) drain() {
+func (t *Terminal) drain() {
 	defer close(t.drained)
 	buf := make([]byte, 4096)
 	var pending []byte
@@ -102,7 +102,7 @@ func (t *terminal) drain() {
 // deliver passes the replies in pending to t.reply, signals each barrier, and
 // returns what it did not consume: a possible start of a barrier whose end has
 // not been read yet.
-func (t *terminal) deliver(pending []byte) []byte {
+func (t *Terminal) deliver(pending []byte) []byte {
 	for {
 		i := bytes.Index(pending, barrier)
 		if i < 0 {
@@ -117,7 +117,7 @@ func (t *terminal) deliver(pending []byte) []byte {
 	return append(pending[:0], pending[len(pending)-keep:]...)
 }
 
-func (t *terminal) send(p []byte) {
+func (t *Terminal) send(p []byte) {
 	switch {
 	case len(p) == 0:
 	case t.capturing:
@@ -140,7 +140,7 @@ func partialBarrier(p []byte) int {
 
 // sync returns once every reply the emulator has produced so far has been
 // delivered to t.reply. It does nothing when there is no reply sink.
-func (t *terminal) sync() {
+func (t *Terminal) sync() {
 	if t.reply != nil {
 		t.flush()
 	}
@@ -148,7 +148,7 @@ func (t *terminal) sync() {
 
 // flush returns once everything the emulator has sent so far has been
 // delivered by the drain goroutine.
-func (t *terminal) flush() {
+func (t *Terminal) flush() {
 	if _, err := t.emu.InputPipe().Write(barrier); err != nil {
 		return
 	}
@@ -159,7 +159,7 @@ func (t *terminal) flush() {
 // its current modes, or nil if it sends none. emu.SendKey only writes them to
 // the reply pipe, so they are captured from the drain goroutine between two
 // flushes; the first keeps earlier replies out of them.
-func (t *terminal) encodeKey(ev emu.KeyPressEvent) []byte {
+func (t *Terminal) encodeKey(ev emu.KeyPressEvent) []byte {
 	t.flush()
 	t.capturing = true
 	t.emu.SendKey(ev)
@@ -173,7 +173,7 @@ func (t *terminal) encodeKey(ev emu.KeyPressEvent) []byte {
 // Write feeds raw VT output to the terminal. It never fails on malformed
 // input. For an answering terminal, every reply to a query in p has been
 // delivered before Write returns.
-func (t *terminal) Write(p []byte) (int, error) {
+func (t *Terminal) Write(p []byte) (int, error) {
 	if t.closed {
 		return 0, ErrClosed
 	}
@@ -183,7 +183,7 @@ func (t *terminal) Write(p []byte) (int, error) {
 }
 
 // Resize changes the screen size in cells.
-func (t *terminal) Resize(cols, rows int) error {
+func (t *Terminal) Resize(cols, rows int) error {
 	if t.closed {
 		return ErrClosed
 	}
@@ -198,7 +198,7 @@ func (t *terminal) Resize(cols, rows int) error {
 
 // Close stops the drain goroutine and releases the emulator. It is safe to
 // call more than once.
-func (t *terminal) Close() error {
+func (t *Terminal) Close() error {
 	if t.closed {
 		return nil
 	}

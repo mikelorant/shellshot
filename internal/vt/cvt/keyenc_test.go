@@ -18,25 +18,23 @@ const (
 	escModifyOtherKeys2 = "\x1b[>4;2m"
 )
 
-// newTerminalAndEncoder returns a terminal after feeding it setup, and the key
-// encoder bound to it.
-func newTerminalAndEncoder(t *testing.T, setup string) (vt.Terminal, *cvt.KeyEncoder) {
+// newEncodedTerminal returns a cvt terminal after feeding it setup.
+func newEncodedTerminal(t *testing.T, setup string) *cvt.Terminal {
 	t.Helper()
 	tm := newTerminal(t, 20, 4)
 	if setup != "" {
 		write(t, tm, setup)
 	}
-	return tm, newEncoder(t, tm)
+	return asCVTTerminal(t, tm)
 }
 
-func newEncoder(t *testing.T, tm vt.Terminal) *cvt.KeyEncoder {
+func asCVTTerminal(t *testing.T, tm vt.Terminal) *cvt.Terminal {
 	t.Helper()
-	enc, err := cvt.NewKeyEncoder(tm)
-	if err != nil {
-		t.Fatalf("NewKeyEncoder: %v", err)
+	ct, ok := tm.(*cvt.Terminal)
+	if !ok {
+		t.Fatalf("expected *cvt.Terminal, got %T", tm)
 	}
-	t.Cleanup(enc.Close)
-	return enc
+	return ct
 }
 
 func mustChord(t *testing.T, text string) keys.Chord {
@@ -48,10 +46,10 @@ func mustChord(t *testing.T, text string) keys.Chord {
 	return c
 }
 
-// TestKeyEncoderEncodeVerifiedTable holds the bytes of
+// TestTerminalEncodeKeyVerifiedTable holds the bytes of
 // docs/research/script-format.md §6.3. cvt sends the same as ghostty for every
 // one of these chords.
-func TestKeyEncoderEncodeVerifiedTable(t *testing.T) {
+func TestTerminalEncodeKeyVerifiedTable(t *testing.T) {
 	rows := []struct {
 		chord                     string
 		normal, appCursor, kitty1 string
@@ -95,9 +93,9 @@ func TestKeyEncoderEncodeVerifiedTable(t *testing.T) {
 	}
 	for _, mode := range modes {
 		t.Run(mode.name, func(t *testing.T) {
-			_, enc := newTerminalAndEncoder(t, mode.setup)
+			tm := newEncodedTerminal(t, mode.setup)
 			for i, r := range rows {
-				got, err := enc.Encode(mustChord(t, r.chord))
+				got, err := tm.EncodeKey(mustChord(t, r.chord))
 				if err != nil {
 					t.Errorf("%s: %v", r.chord, err)
 					continue
@@ -114,8 +112,8 @@ func TestKeyEncoderEncodeVerifiedTable(t *testing.T) {
 // script grammar. The ghostty bytes are in the comments. Where cvt follows
 // xterm (shift+a is "A", ctrl+i is a tab) ghostty sends a CSI-u or a lowercase
 // letter; where cvt has no encoding it sends nothing (see
-// TestKeyEncoderSendsNothingFor).
-func TestKeyEncoderDiffersFromGhostty(t *testing.T) {
+// TestTerminalEncodeKeySendsNothingFor).
+func TestTerminalEncodeKeyDiffersFromGhostty(t *testing.T) {
 	tests := []struct {
 		setup, chord, want string
 	}{
@@ -146,8 +144,8 @@ func TestKeyEncoderDiffersFromGhostty(t *testing.T) {
 		{escModifyOtherKeys2, "ctrl+alt+backspace", "\x1b[27;7;8~"}, // ghostty: "\x1b[27;7;127~"
 	}
 	for _, tc := range tests {
-		_, enc := newTerminalAndEncoder(t, tc.setup)
-		got, err := enc.Encode(mustChord(t, tc.chord))
+		tm := newEncodedTerminal(t, tc.setup)
+		got, err := tm.EncodeKey(mustChord(t, tc.chord))
 		if err != nil {
 			t.Errorf("setup %q: %s: %v", tc.setup, tc.chord, err)
 			continue
@@ -172,9 +170,9 @@ var legacyNothing = []string{
 	"ctrl+shift+0", "ctrl+shift+1", "ctrl+shift+9", "ctrl+alt+shift+0", "ctrl+alt+shift+1", "ctrl+alt+shift+9",
 }
 
-// Encode returns nil, nil for the chords cvt has no encoding for, and does so
+// EncodeKey returns nil, nil for the chords cvt has no encoding for, and does so
 // only in the legacy modes: the kitty and modifyOtherKeys modes encode them.
-func TestKeyEncoderSendsNothingFor(t *testing.T) {
+func TestTerminalEncodeKeySendsNothingFor(t *testing.T) {
 	var modes = []struct {
 		name, setup string
 		nothing     bool
@@ -187,11 +185,11 @@ func TestKeyEncoderSendsNothingFor(t *testing.T) {
 	}
 	for _, mode := range modes {
 		t.Run(mode.name, func(t *testing.T) {
-			_, enc := newTerminalAndEncoder(t, mode.setup)
+			tm := newEncodedTerminal(t, mode.setup)
 			var none []string
 			for _, mods := range []string{"", "ctrl+", "alt+", "shift+", "ctrl+alt+", "ctrl+shift+", "alt+shift+", "ctrl+alt+shift+"} {
 				for _, name := range keys.Names() {
-					got, err := enc.Encode(mustChord(t, mods+name))
+					got, err := tm.EncodeKey(mustChord(t, mods+name))
 					if err != nil {
 						t.Errorf("%s: %v", mods+name, err)
 					}
@@ -213,23 +211,23 @@ func TestKeyEncoderSendsNothingFor(t *testing.T) {
 	}
 }
 
-// Alternating chords on one encoder must not leak state from the previous one.
-func TestKeyEncoderEncodeIsRepeatable(t *testing.T) {
+// Alternating chords on one terminal must not leak state from the previous one.
+func TestTerminalEncodeKeyIsRepeatable(t *testing.T) {
 	for _, setup := range []string{"", escAppCursorOn, escKittyPush1, escKittyPushAll, escModifyOtherKeys2} {
-		_, enc := newTerminalAndEncoder(t, setup)
+		tm := newEncodedTerminal(t, setup)
 		for _, mods := range []string{"", "ctrl+", "alt+", "shift+", "ctrl+alt+shift+"} {
 			for _, name := range keys.Names() {
 				fresh := mustChord(t, mods+name)
-				first, err := enc.Encode(fresh)
+				first, err := tm.EncodeKey(fresh)
 				if err != nil {
 					t.Errorf("setup %q: %s: %v", setup, mods+name, err)
 					continue
 				}
 				// Encode something else in between, then again: same bytes.
-				if _, err := enc.Encode(mustChord(t, "alt+z")); err != nil {
+				if _, err := tm.EncodeKey(mustChord(t, "alt+z")); err != nil {
 					t.Fatal(err)
 				}
-				again, err := enc.Encode(fresh)
+				again, err := tm.EncodeKey(fresh)
 				if err != nil || !bytes.Equal(again, first) {
 					t.Errorf("setup %q: %s: second encode %q, %v; first %q", setup, mods+name, again, err, first)
 				}
@@ -240,8 +238,8 @@ func TestKeyEncoderEncodeIsRepeatable(t *testing.T) {
 
 // A mode change written to the terminal between two encodes is seen by the
 // second one.
-func TestKeyEncoderFollowsTerminalModes(t *testing.T) {
-	tm, enc := newTerminalAndEncoder(t, "")
+func TestTerminalEncodeKeyFollowsModes(t *testing.T) {
+	tm := newEncodedTerminal(t, "")
 	up := mustChord(t, "up")
 	steps := []struct{ write, want string }{
 		{"", "\x1b[A"},
@@ -255,7 +253,7 @@ func TestKeyEncoderFollowsTerminalModes(t *testing.T) {
 		if s.write != "" {
 			write(t, tm, s.write)
 		}
-		got, err := enc.Encode(up)
+		got, err := tm.EncodeKey(up)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -266,28 +264,28 @@ func TestKeyEncoderFollowsTerminalModes(t *testing.T) {
 }
 
 // Kitty flags are a stack: pop restores the previous mode.
-func TestKeyEncoderKittyPushPop(t *testing.T) {
-	tm, enc := newTerminalAndEncoder(t, escKittyPush1)
+func TestTerminalEncodeKeyKittyPushPop(t *testing.T) {
+	tm := newEncodedTerminal(t, escKittyPush1)
 	esc := mustChord(t, "esc")
-	if got, _ := enc.Encode(esc); string(got) != "\x1b[27u" {
+	if got, _ := tm.EncodeKey(esc); string(got) != "\x1b[27u" {
 		t.Errorf("kitty pushed: got %q", got)
 	}
 	write(t, tm, "\x1b[<u")
-	if got, _ := enc.Encode(esc); string(got) != "\x1b" {
+	if got, _ := tm.EncodeKey(esc); string(got) != "\x1b" {
 		t.Errorf("kitty popped: got %q", got)
 	}
 }
 
 // Kitty disambiguate wins over DECCKM: with both set, cursor keys use CSI, not SS3.
-func TestKeyEncoderKittyOverridesApplicationCursor(t *testing.T) {
-	_, enc := newTerminalAndEncoder(t, escAppCursorOn+escKittyPush1)
+func TestTerminalEncodeKeyKittyOverridesApplicationCursor(t *testing.T) {
+	tm := newEncodedTerminal(t, escAppCursorOn+escKittyPush1)
 	for chord, want := range map[string]string{
 		"up":     "\x1b[A",
 		"home":   "\x1b[H",
 		"f1":     "\x1b[P",
 		"ctrl+c": "\x1b[99;5u",
 	} {
-		if got, _ := enc.Encode(mustChord(t, chord)); string(got) != want {
+		if got, _ := tm.EncodeKey(mustChord(t, chord)); string(got) != want {
 			t.Errorf("%s: got %q, want %q", chord, got, want)
 		}
 	}
@@ -295,14 +293,14 @@ func TestKeyEncoderKittyOverridesApplicationCursor(t *testing.T) {
 
 // Replies the program has already provoked are not mixed into a key's bytes,
 // and the key's bytes are not passed to the reply sink.
-func TestKeyEncoderOnAnsweringTerminal(t *testing.T) {
+func TestTerminalEncodeKeyOnAnsweringTerminal(t *testing.T) {
 	var replies bytes.Buffer
-	tm, err := cvt.NewAnswering(func(p []byte) { replies.Write(p) })(20, 4)
+	raw, err := cvt.NewAnswering(func(p []byte) { replies.Write(p) })(20, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { tm.Close() })
-	enc := newEncoder(t, tm)
+	t.Cleanup(func() { raw.Close() })
+	tm := asCVTTerminal(t, raw)
 
 	write(t, tm, "\x1b[6n") // DSR 6: cursor position
 	if got := replies.String(); got != "\x1b[1;1R" {
@@ -311,7 +309,7 @@ func TestKeyEncoderOnAnsweringTerminal(t *testing.T) {
 	replies.Reset()
 
 	for _, chord := range []string{"up", "ctrl+c", "ctrl+tab", "esc"} {
-		got, err := enc.Encode(mustChord(t, chord))
+		got, err := tm.EncodeKey(mustChord(t, chord))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -332,18 +330,18 @@ func TestKeyEncoderOnAnsweringTerminal(t *testing.T) {
 
 // A reply still pending on a terminal that discards replies does not end up in
 // the bytes of the next key.
-func TestKeyEncoderIgnoresDiscardedReplies(t *testing.T) {
-	tm, enc := newTerminalAndEncoder(t, "")
+func TestTerminalEncodeKeyIgnoresDiscardedReplies(t *testing.T) {
+	tm := newEncodedTerminal(t, "")
 	for range 50 {
 		write(t, tm, "\x1b[6n\x1b[c")
-		got, err := enc.Encode(mustChord(t, "up"))
+		got, err := tm.EncodeKey(mustChord(t, "up"))
 		if err != nil || string(got) != "\x1b[A" {
-			t.Fatalf("Encode(up) = %q, %v", got, err)
+			t.Fatalf("EncodeKey(up) = %q, %v", got, err)
 		}
 	}
 }
 
-func TestKeyEncoderEncodeText(t *testing.T) {
+func TestTerminalEncodeText(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"a", "a"},
 		{"Hello, World!", "Hello, World!"},
@@ -358,9 +356,9 @@ func TestKeyEncoderEncodeText(t *testing.T) {
 		{string(bytes.Repeat([]byte("x"), 300)), string(bytes.Repeat([]byte("x"), 300))},
 	}
 	for _, setup := range []string{"", escAppCursorOn, escKittyPushAll} {
-		_, enc := newTerminalAndEncoder(t, setup)
+		tm := newEncodedTerminal(t, setup)
 		for _, tc := range tests {
-			got, err := enc.EncodeText(tc.in)
+			got, err := tm.EncodeText(tc.in)
 			if err != nil {
 				t.Errorf("setup %q: EncodeText(%q): %v", setup, tc.in, err)
 				continue
@@ -372,43 +370,43 @@ func TestKeyEncoderEncodeText(t *testing.T) {
 	}
 }
 
-func TestKeyEncoderEncodeTextEdgeCases(t *testing.T) {
-	_, enc := newTerminalAndEncoder(t, "")
-	if got, err := enc.EncodeText(""); got != nil || err != nil {
+func TestTerminalEncodeTextEdgeCases(t *testing.T) {
+	tm := newEncodedTerminal(t, "")
+	if got, err := tm.EncodeText(""); got != nil || err != nil {
 		t.Errorf("EncodeText(\"\") = %q, %v; want nil, nil", got, err)
 	}
-	if got, err := enc.EncodeText("a\xffb"); err == nil {
+	if got, err := tm.EncodeText("a\xffb"); err == nil {
 		t.Errorf("EncodeText(invalid UTF-8) = %q, nil; want an error", got)
 	}
 }
 
 // The results are owned by the caller: a later encode must not change them.
-func TestKeyEncoderResultsAreCopies(t *testing.T) {
-	_, enc := newTerminalAndEncoder(t, "")
-	first, err := enc.Encode(mustChord(t, "up"))
+func TestTerminalKeyEncodingResultsAreCopies(t *testing.T) {
+	tm := newEncodedTerminal(t, "")
+	first, err := tm.EncodeKey(mustChord(t, "up"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enc.Encode(mustChord(t, "f12")); err != nil {
+	if _, err := tm.EncodeKey(mustChord(t, "f12")); err != nil {
 		t.Fatal(err)
 	}
 	if string(first) != "\x1b[A" {
 		t.Errorf("earlier result changed to %q", first)
 	}
-	text, err := enc.EncodeText("abc")
+	text, err := tm.EncodeText("abc")
 	if err != nil {
 		t.Fatal(err)
 	}
 	text[0] = 'X'
-	if again, _ := enc.EncodeText("abc"); string(again) != "abc" {
+	if again, _ := tm.EncodeText("abc"); string(again) != "abc" {
 		t.Errorf("EncodeText result aliases shared state: %q", again)
 	}
 }
 
-func TestKeyEncoderEncodeTextAllocations(t *testing.T) {
-	_, enc := newTerminalAndEncoder(t, "")
+func TestTerminalEncodeTextAllocations(t *testing.T) {
+	tm := newEncodedTerminal(t, "")
 	got := testing.AllocsPerRun(100, func() {
-		if out, err := enc.EncodeText("hello 世界\n"); err != nil || len(out) == 0 {
+		if out, err := tm.EncodeText("hello 世界\n"); err != nil || len(out) == 0 {
 			t.Fatalf("EncodeText = %q, %v", out, err)
 		}
 	})
@@ -417,56 +415,39 @@ func TestKeyEncoderEncodeTextAllocations(t *testing.T) {
 	}
 }
 
-func TestKeyEncoderClosedTerminal(t *testing.T) {
-	tm, enc := newTerminalAndEncoder(t, "")
+func TestTerminalKeyEncodingClosedTerminal(t *testing.T) {
+	tm := newEncodedTerminal(t, "")
 	if err := tm.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enc.Encode(mustChord(t, "up")); !errors.Is(err, cvt.ErrClosed) {
-		t.Errorf("Encode after terminal Close: err = %v, want ErrClosed", err)
+	if _, err := tm.EncodeKey(mustChord(t, "up")); !errors.Is(err, cvt.ErrClosed) {
+		t.Errorf("EncodeKey after terminal Close: err = %v, want ErrClosed", err)
 	}
-	if _, err := enc.EncodeText("x"); !errors.Is(err, cvt.ErrClosed) {
+	if _, err := tm.EncodeText("x"); !errors.Is(err, cvt.ErrClosed) {
 		t.Errorf("EncodeText after terminal Close: err = %v, want ErrClosed", err)
 	}
-	if _, err := cvt.NewKeyEncoder(tm); !errors.Is(err, cvt.ErrClosed) {
-		t.Errorf("NewKeyEncoder on closed terminal: err = %v, want ErrClosed", err)
+}
+
+func TestTerminalKeyEncodingNilTerminal(t *testing.T) {
+	var tm *cvt.Terminal
+	if _, err := tm.EncodeKey(mustChord(t, "up")); err == nil {
+		t.Error("EncodeKey on nil terminal succeeded")
+	}
+	if _, err := tm.EncodeText("x"); err == nil {
+		t.Error("EncodeText on nil terminal succeeded")
 	}
 }
 
-func TestKeyEncoderClose(t *testing.T) {
-	_, enc := newTerminalAndEncoder(t, "")
-	enc.Close()
-	enc.Close() // idempotent
-	if _, err := enc.Encode(mustChord(t, "up")); !errors.Is(err, cvt.ErrEncoderClosed) {
-		t.Errorf("Encode after Close: err = %v, want ErrEncoderClosed", err)
-	}
-	if _, err := enc.EncodeText("x"); !errors.Is(err, cvt.ErrEncoderClosed) {
-		t.Errorf("EncodeText after Close: err = %v, want ErrEncoderClosed", err)
-	}
-}
-
-func TestNewKeyEncoderRejectsForeignTerminal(t *testing.T) {
-	if _, err := cvt.NewKeyEncoder(nil); err == nil {
-		t.Error("NewKeyEncoder(nil) succeeded")
-	}
-	if _, err := cvt.NewKeyEncoder(fakeTerminal{}); err == nil {
-		t.Error("NewKeyEncoder(fake terminal) succeeded")
-	}
-}
-
-func TestKeyEncoderRejectsInvalidChord(t *testing.T) {
-	_, enc := newTerminalAndEncoder(t, "")
+func TestTerminalEncodeKeyRejectsInvalidChord(t *testing.T) {
+	tm := newEncodedTerminal(t, "")
 	for name, c := range map[string]keys.Chord{
 		"zero chord":    {},
 		"unknown key":   {Key: keys.Key(9999)},
 		"unknown mod":   {Key: keys.KeyA, Mods: 1 << 7},
 		"modifier only": {Mods: keys.ModCtrl},
 	} {
-		if got, err := enc.Encode(c); err == nil {
-			t.Errorf("%s: Encode = %q, nil; want an error", name, got)
+		if got, err := tm.EncodeKey(c); err == nil {
+			t.Errorf("%s: EncodeKey = %q, nil; want an error", name, got)
 		}
 	}
 }
-
-// fakeTerminal is a vt.Terminal that is not made by cvt.
-type fakeTerminal struct{ vt.Terminal }

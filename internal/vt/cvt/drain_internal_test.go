@@ -25,7 +25,7 @@ func TestDeliverSplitsOnBarriers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var got bytes.Buffer
 			syncs := make(chan struct{}, 8)
-			term := &terminal{reply: func(p []byte) { got.Write(p) }, synced: syncs}
+			term := &Terminal{reply: func(p []byte) { got.Write(p) }, synced: syncs}
 			var pending []byte
 			for _, chunk := range tc.chunks {
 				pending = append(pending, chunk...)

@@ -159,38 +159,33 @@ func (h *termHolder) factory(inner vt.Factory) vt.Factory {
 	}
 }
 
-// lazyKeys is a run.Keys over a cvt key encoder that is made when the
-// first key is needed, because the terminal does not exist when the executor
-// is built. It must be used only from the session goroutine.
+// lazyKeys is a run.Keys over the cvt terminal captured by termHolder,
+// because the terminal does not exist when the executor is built. It must be
+// used only from the session goroutine.
 type lazyKeys struct {
 	holder *termHolder
-	enc    *cvt.KeyEncoder
 }
 
 var _ run.Keys = (*lazyKeys)(nil)
 
-func (k *lazyKeys) encoder() (*cvt.KeyEncoder, error) {
-	if k.enc != nil {
-		return k.enc, nil
-	}
+func (k *lazyKeys) terminal() (*cvt.Terminal, error) {
 	if k.holder.term == nil {
 		return nil, errors.New("key encoder used before the terminal exists")
 	}
-	enc, err := cvt.NewKeyEncoder(k.holder.term)
-	if err != nil {
-		return nil, err
+	t, ok := k.holder.term.(*cvt.Terminal)
+	if !ok || t == nil {
+		return nil, fmt.Errorf("cvt: key encoder needs a terminal made by cvt.New, got %T", k.holder.term)
 	}
-	k.enc = enc
-	return enc, nil
+	return t, nil
 }
 
 // Encode implements run.Keys.
 func (k *lazyKeys) Encode(chord keys.Chord) ([]byte, error) {
-	enc, err := k.encoder()
+	t, err := k.terminal()
 	if err != nil {
 		return nil, err
 	}
-	b, err := enc.Encode(chord)
+	b, err := t.EncodeKey(chord)
 	if err != nil {
 		return nil, err
 	}
@@ -202,16 +197,9 @@ func (k *lazyKeys) Encode(chord keys.Chord) ([]byte, error) {
 
 // EncodeText implements run.Keys.
 func (k *lazyKeys) EncodeText(s string) ([]byte, error) {
-	enc, err := k.encoder()
+	t, err := k.terminal()
 	if err != nil {
 		return nil, err
 	}
-	return enc.EncodeText(s)
-}
-
-// close releases the encoder, if one was made.
-func (k *lazyKeys) close() {
-	if k.enc != nil {
-		k.enc.Close()
-	}
+	return t.EncodeText(s)
 }
