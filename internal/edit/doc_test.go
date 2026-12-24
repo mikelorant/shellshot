@@ -811,3 +811,112 @@ func TestDeleteScene(t *testing.T) {
 		}
 	})
 }
+
+func TestNewDocMergesTouchingHiddenSpans(t *testing.T) {
+	t.Parallel()
+	const dur = 12 * time.Second
+	hintsA := event.SpanHints{Speed: 2000, Idle: time.Second}
+	hintsB := event.SpanHints{Speed: 4000, Hold: 500 * time.Millisecond}
+
+	cases := []struct {
+		name      string
+		initial   []spans.Span
+		wantSpans []SpanItem
+	}{
+		{
+			name: "touching top-level hidden spans merge keeping earlier name and hints",
+			initial: []spans.Span{
+				{ID: 5, Type: event.SpanHidden, Name: "first", Hints: hintsA, Start: 7694000 * time.Microsecond, End: 7881600 * time.Microsecond},
+				{ID: 6, Type: event.SpanHidden, Name: "second", Hints: hintsB, Start: 7881600 * time.Microsecond, End: 8819900 * time.Microsecond},
+			},
+			wantSpans: []SpanItem{
+				{ID: 1, Type: event.SpanHidden, Name: "first", Hints: hintsA, Start: 7694000 * time.Microsecond, End: 8819900 * time.Microsecond},
+			},
+		},
+		{
+			name: "fills empty name and zero hints from later touching span",
+			initial: []spans.Span{
+				{ID: 1, Type: event.SpanHidden, Start: 1 * time.Second, End: 2 * time.Second},
+				{ID: 2, Type: event.SpanHidden, Name: "later", Hints: hintsB, Start: 2 * time.Second, End: 4 * time.Second},
+			},
+			wantSpans: []SpanItem{
+				{ID: 1, Type: event.SpanHidden, Name: "later", Hints: hintsB, Start: 1 * time.Second, End: 4 * time.Second},
+			},
+		},
+		{
+			name: "chain of three merges and following scene reparents with sequential IDs",
+			initial: []spans.Span{
+				{ID: 1, Type: event.SpanHidden, Name: "a", Start: 1 * time.Second, End: 2 * time.Second},
+				{ID: 2, Type: event.SpanHidden, Hints: hintsA, Start: 2 * time.Second, End: 3 * time.Second},
+				{ID: 3, Type: event.SpanHidden, Name: "c", Hints: hintsB, Start: 3 * time.Second, End: 4 * time.Second},
+				{ID: 4, Type: event.SpanScene, Name: "demo", Start: 5 * time.Second, End: 10 * time.Second},
+				{ID: 5, Type: event.SpanHidden, Parent: 4, Name: "inner", Start: 6 * time.Second, End: 8 * time.Second},
+			},
+			wantSpans: []SpanItem{
+				{ID: 1, Type: event.SpanHidden, Name: "a", Hints: hintsA, Start: 1 * time.Second, End: 4 * time.Second},
+				{ID: 2, Type: event.SpanScene, Name: "demo", Start: 5 * time.Second, End: 10 * time.Second},
+				{ID: 3, Type: event.SpanHidden, Parent: 2, Name: "inner", Start: 6 * time.Second, End: 8 * time.Second},
+			},
+		},
+		{
+			name: "touching hidden spans inside same scene merge",
+			initial: []spans.Span{
+				{ID: 1, Type: event.SpanScene, Name: "demo", Start: 0, End: 10 * time.Second},
+				{ID: 2, Type: event.SpanHidden, Parent: 1, Name: "h1", Start: 2 * time.Second, End: 4 * time.Second},
+				{ID: 3, Type: event.SpanHidden, Parent: 1, Name: "h2", Start: 4 * time.Second, End: 6 * time.Second},
+			},
+			wantSpans: []SpanItem{
+				{ID: 1, Type: event.SpanScene, Name: "demo", Start: 0, End: 10 * time.Second},
+				{ID: 2, Type: event.SpanHidden, Parent: 1, Name: "h1", Start: 2 * time.Second, End: 6 * time.Second},
+			},
+		},
+		{
+			name: "does not merge across scene boundary when parent differs",
+			initial: []spans.Span{
+				{ID: 1, Type: event.SpanScene, Name: "s1", Start: 0, End: 5 * time.Second},
+				{ID: 2, Type: event.SpanHidden, Parent: 1, Name: "in-s1", Start: 3 * time.Second, End: 5 * time.Second},
+				{ID: 3, Type: event.SpanHidden, Parent: 0, Name: "outside", Start: 5 * time.Second, End: 7 * time.Second},
+				{ID: 4, Type: event.SpanScene, Name: "s2", Start: 7 * time.Second, End: 10 * time.Second},
+				{ID: 5, Type: event.SpanHidden, Parent: 4, Name: "in-s2", Start: 7 * time.Second, End: 9 * time.Second},
+			},
+			wantSpans: []SpanItem{
+				{ID: 1, Type: event.SpanScene, Name: "s1", Start: 0, End: 5 * time.Second},
+				{ID: 2, Type: event.SpanHidden, Parent: 1, Name: "in-s1", Start: 3 * time.Second, End: 5 * time.Second},
+				{ID: 3, Type: event.SpanHidden, Parent: 0, Name: "outside", Start: 5 * time.Second, End: 7 * time.Second},
+				{ID: 4, Type: event.SpanScene, Name: "s2", Start: 7 * time.Second, End: 10 * time.Second},
+				{ID: 5, Type: event.SpanHidden, Parent: 4, Name: "in-s2", Start: 7 * time.Second, End: 9 * time.Second},
+			},
+		},
+		{
+			name: "does not merge across adjacent scene boundary",
+			initial: []spans.Span{
+				{ID: 1, Type: event.SpanScene, Name: "s1", Start: 0, End: 5 * time.Second},
+				{ID: 2, Type: event.SpanHidden, Parent: 1, Name: "in-s1", Start: 3 * time.Second, End: 5 * time.Second},
+				{ID: 3, Type: event.SpanScene, Name: "s2", Start: 5 * time.Second, End: 10 * time.Second},
+				{ID: 4, Type: event.SpanHidden, Parent: 3, Name: "in-s2", Start: 5 * time.Second, End: 7 * time.Second},
+			},
+			wantSpans: []SpanItem{
+				{ID: 1, Type: event.SpanScene, Name: "s1", Start: 0, End: 5 * time.Second},
+				{ID: 2, Type: event.SpanHidden, Parent: 1, Name: "in-s1", Start: 3 * time.Second, End: 5 * time.Second},
+				{ID: 3, Type: event.SpanScene, Name: "s2", Start: 5 * time.Second, End: 10 * time.Second},
+				{ID: 4, Type: event.SpanHidden, Parent: 3, Name: "in-s2", Start: 5 * time.Second, End: 7 * time.Second},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := NewDoc(dur, nil, Trim{}, tc.initial)
+			if !slices.Equal(d.Spans, tc.wantSpans) {
+				t.Fatalf("Spans mismatch:\ngot:  %+v\nwant: %+v", d.Spans, tc.wantSpans)
+			}
+			for i, s := range d.Spans {
+				if wantID := uint64(i + 1); s.ID != wantID {
+					t.Errorf("Spans[%d].ID = %d, want %d", i, s.ID, wantID)
+				}
+			}
+			assertValidUnderScan(t, d)
+		})
+	}
+}

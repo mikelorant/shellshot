@@ -119,7 +119,8 @@ type Doc struct {
 }
 
 // NewDoc constructs a Doc from recording duration, optional tail info,
-// dedicated trim metadata, and scanned spans, then normalizes the document.
+// dedicated trim metadata, and scanned spans, normalizes the document, and
+// merges touching hidden spans sharing the same parent.
 func NewDoc(duration time.Duration, tail *spanplan.Tail, trim Trim, found []spans.Span) *Doc {
 	items := make([]SpanItem, 0, len(found))
 	for _, s := range found {
@@ -140,6 +141,9 @@ func NewDoc(duration time.Duration, tail *spanplan.Tail, trim Trim, found []span
 		Spans:    items,
 	}
 	d.Normalize()
+	if mergeTouchingHiddens(d) {
+		d.Normalize()
+	}
 	return d
 }
 
@@ -658,6 +662,39 @@ func (d *Doc) normalizeTrim() {
 	if d.Trim.In > d.Trim.Out {
 		d.Trim.In = d.Trim.Out
 	}
+}
+
+// mergeTouchingHiddens merges adjacent SpanHidden entries that share the same
+// Parent and touch at an exact boundary (s.Start == prev.End). Earlier non-empty
+// Name and non-zero Hints win, matching Normalize. It is called on load in
+// NewDoc so SplitAt halves created later survive subsequent Normalize calls.
+func mergeTouchingHiddens(d *Doc) bool {
+	if len(d.Spans) < 2 {
+		return false
+	}
+	out := make([]SpanItem, 0, len(d.Spans))
+	merged := false
+	for _, s := range d.Spans {
+		if n := len(out); n > 0 &&
+			s.Type == event.SpanHidden && out[n-1].Type == event.SpanHidden &&
+			s.Parent == out[n-1].Parent && s.Start == out[n-1].End {
+			prev := &out[n-1]
+			prev.End = s.End
+			if prev.Name == "" && s.Name != "" {
+				prev.Name = s.Name
+			}
+			if prev.Hints == (event.SpanHints{}) && s.Hints != (event.SpanHints{}) {
+				prev.Hints = s.Hints
+			}
+			merged = true
+			continue
+		}
+		out = append(out, s)
+	}
+	if merged {
+		d.Spans = out
+	}
+	return merged
 }
 
 func splitHiddenAtScenes(h SpanItem, scenes []SpanItem) []SpanItem {
