@@ -280,7 +280,7 @@ func ComputeLayout(cols, rows int, showListDrawer bool) Layout {
 		l.PreviewOuter = Rect{X: 0, Y: upperY, W: previewW, H: upperH}
 		l.PreviewInner = Rect{X: 1, Y: upperY + 1, W: previewW - 2, H: upperH - 2}
 		const (
-			detailsH  = 5
+			detailsH  = 6
 			settingsH = 4
 		)
 		switch {

@@ -126,6 +126,7 @@ type ViewState struct {
 	SrcCols      int
 	SrcRows      int
 	FileSize     int64
+	RecordedAt   time.Time
 	Truncated    bool
 	HoverButton  ButtonID
 	// Activity holds optional normalized output-activity values in [0, 1],
@@ -344,6 +345,7 @@ func renderDetailsPanel(b *strings.Builder, layout Layout, st ViewState, dur, ke
 
 	rows := []detailRow{
 		{"Source", []styledSeg{{bgPanel + fgText, formatSourceSummary(st.SrcCols, st.SrcRows, dur, st.FileSize)}}},
+		{"Date  ", []styledSeg{{bgPanel + fgText, formatRecordedAt(st.RecordedAt)}}},
 		{"Kept  ", keptSegs},
 		{"Counts", []styledSeg{{bgPanel + fgText, formatCounts(spans, st.Marks)}}},
 	}
@@ -1846,6 +1848,7 @@ func renderInfoOverlay(
 	}
 	rows := []infoRow{
 		{"Source", formatSourceSummary(st.SrcCols, st.SrcRows, dur, st.FileSize)},
+		{"Date  ", formatRecordedAt(st.RecordedAt)},
 		{"Kept  ", keptText},
 		{"Trim  ", fmt.Sprintf("%s → %s", formatClock(trimIn), formatClock(effOut))},
 		{"Counts", formatCounts(spans, st.Marks)},
@@ -2188,6 +2191,13 @@ func formatFileSize(n int64) string {
 		return "1.0 GB"
 	}
 	return fmt.Sprintf("%.1f GB", float64(n)/gb)
+}
+
+func formatRecordedAt(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return t.Local().Format("2006-01-02 15:04")
 }
 
 func formatSourceSummary(srcCols, srcRows int, dur time.Duration, fileSize int64) string {

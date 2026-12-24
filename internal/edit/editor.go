@@ -237,6 +237,7 @@ func (e *Editor) Layout() Layout { return e.layout }
 func (e *Editor) ViewState() ViewState {
 	srcCols, srcRows := 0, 0
 	var fileSize int64
+	var recordedAt time.Time
 	truncated := false
 	var activity []float64
 	var marks []Mark
@@ -244,6 +245,9 @@ func (e *Editor) ViewState() ViewState {
 		srcCols = int(e.idx.Head.Cols)
 		srcRows = int(e.idx.Head.Rows)
 		fileSize = e.idx.FileSize
+		if e.idx.Head.StartedUnixNS > 0 {
+			recordedAt = time.Unix(0, e.idx.Head.StartedUnixNS)
+		}
 		truncated = e.idx.Truncated()
 		marks = e.idx.Marks
 		if trackW := e.layout.Track.W; trackW > 0 {
@@ -289,6 +293,7 @@ func (e *Editor) ViewState() ViewState {
 		SrcCols:      srcCols,
 		SrcRows:      srcRows,
 		FileSize:     fileSize,
+		RecordedAt:   recordedAt,
 		Truncated:    truncated,
 		HoverButton:  e.hoverButton,
 		Activity:     activity,

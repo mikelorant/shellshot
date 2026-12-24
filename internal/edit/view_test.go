@@ -615,6 +615,8 @@ func TestRenderChromeInfoOverlay(t *testing.T) {
 	}
 
 	// Open: modal displays recording metadata centered inside PreviewInner.
+	recorded := time.Date(2026, 12, 25, 9, 21, 0, 0, time.Local)
+	st.RecordedAt = recorded
 	st.InfoOpen = true
 	outOpen, _ := RenderChrome(layout, st)
 	assertSyncWrapped(t, outOpen)
@@ -622,6 +624,7 @@ func TestRenderChromeInfoOverlay(t *testing.T) {
 	for _, want := range []string{
 		"Recording Info",
 		"80×24 · 14.3s · 142 KB",
+		"2026-12-25 09:21",
 		formatShortDuration(doc.KeptDuration()),
 		formatClock(doc.Trim.In),
 		formatClock(doc.Trim.EffectiveOut(doc.Duration)),
@@ -631,6 +634,19 @@ func TestRenderChromeInfoOverlay(t *testing.T) {
 		if !strings.Contains(plain, want) {
 			t.Errorf("InfoOpen modal missing %q", want)
 		}
+	}
+	// Verify zero RecordedAt displays em dash in the info modal.
+	stZero := st
+	stZero.RecordedAt = time.Time{}
+	outZero, _ := RenderChrome(layout, stZero)
+	gridZero := renderVirtualGrid(outZero, layout.Cols, layout.Rows, ' ')
+	var zeroInfo strings.Builder
+	for y := layout.PreviewInner.Y; y < layout.PreviewInner.Y+layout.PreviewInner.H; y++ {
+		zeroInfo.WriteString(string(gridZero[y][layout.PreviewInner.X : layout.PreviewInner.X+layout.PreviewInner.W]))
+		zeroInfo.WriteByte('\n')
+	}
+	if !strings.Contains(zeroInfo.String(), "Date    —") {
+		t.Errorf("InfoOpen modal missing 'Date    —' for zero RecordedAt, got %q", zeroInfo.String())
 	}
 	// Verify removed Graphics and duplicate File labels are omitted from the info modal.
 	var infoLines strings.Builder
@@ -987,6 +1003,37 @@ func TestRenderChromeDetailsPanel(t *testing.T) {
 		}
 		if strings.Contains(text, "hidden") || strings.Contains(text, "mark") {
 			t.Errorf("expected zero hidden/marks omitted, got %q", text)
+		}
+		if !strings.Contains(text, "Date    —") {
+			t.Errorf("expected em dash for zero RecordedAt, got %q", text)
+		}
+	})
+
+	t.Run("recorded date fits cleanly at 100x30", func(t *testing.T) {
+		minLayout := ComputeLayout(MinStandardCols, MinStandardRows, false)
+		doc := sampleDoc()
+		st := sampleState(doc)
+		st.RecordedAt = time.Date(2026, 12, 25, 9, 21, 0, 0, time.UTC)
+		wantDate := st.RecordedAt.Local().Format("2006-01-02 15:04")
+		out, _ := RenderChrome(minLayout, st)
+		grid := renderVirtualGrid(out, minLayout.Cols, minLayout.Rows, ' ')
+		var panel strings.Builder
+		for y := minLayout.DetailsPanel.Y + 1; y < minLayout.DetailsPanel.Y+minLayout.DetailsPanel.H-1; y++ {
+			panel.WriteString(string(grid[y][minLayout.DetailsPanel.X+1 : minLayout.DetailsPanel.X+minLayout.DetailsPanel.W-1]))
+			panel.WriteByte('\n')
+		}
+		text := panel.String()
+		wantRow := " Date    " + wantDate
+		if !strings.Contains(text, wantRow) {
+			t.Errorf("DetailsPanel at 100x30 missing %q, got:\n%s", wantRow, text)
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(line, "Date") && strings.Contains(line, "…") {
+				t.Errorf("Date row truncated at 100x30: %q", line)
+			}
+		}
+		if minLayout.SpansPanel.H < 3 {
+			t.Errorf("SpansPanel.H = %d at 100x30, want >= 3", minLayout.SpansPanel.H)
 		}
 	})
 }

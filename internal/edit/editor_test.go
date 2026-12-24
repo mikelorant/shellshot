@@ -734,6 +734,44 @@ func TestEditorViewStatePopulatesActivityAndMarks(t *testing.T) {
 	}
 }
 
+func TestEditorViewStateRecordedAt(t *testing.T) {
+	t.Parallel()
+	want := time.Date(2026, 12, 25, 9, 21, 0, 0, time.UTC)
+	src := writeTestRecording(t, "dated.shot",
+		head.Head{Cols: 60, Rows: 20, StartedUnixNS: want.UnixNano()},
+		bin.WriterOptions{CoalesceTicks: 0},
+		0o600,
+		func(w *bin.Writer) {
+			_ = w.Output(0, []byte("hello\r\n"))
+			_ = w.Exit(time.Second, 0)
+		},
+	)
+	ed, _ := newTestEditor(t, Options{SrcPath: src, FPS: 10})
+	got := ed.ViewState().RecordedAt
+	if !got.Equal(want) {
+		t.Fatalf("ViewState().RecordedAt = %v, want %v", got, want)
+	}
+
+	undated := writeTestRecording(t, "undated.shot",
+		head.Head{Cols: 60, Rows: 20},
+		bin.WriterOptions{CoalesceTicks: 0},
+		0o600,
+		func(w *bin.Writer) {
+			_ = w.Output(0, []byte("hello\r\n"))
+			_ = w.Exit(time.Second, 0)
+		},
+	)
+	edUndated, _ := newTestEditor(t, Options{SrcPath: undated, FPS: 10})
+	if got := edUndated.ViewState().RecordedAt; !got.IsZero() {
+		t.Fatalf("undated ViewState().RecordedAt = %v, want zero", got)
+	}
+
+	nilEd := NewEditor(nil, Options{FPS: 10})
+	if got := nilEd.ViewState().RecordedAt; !got.IsZero() {
+		t.Fatalf("nil Index ViewState().RecordedAt = %v, want zero", got)
+	}
+}
+
 func TestEditorViewportDoubleClickInfoOverlay(t *testing.T) {
 	t.Parallel()
 	ed, _ := newTestEditor(t, Options{FPS: 10})
