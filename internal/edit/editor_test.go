@@ -1109,3 +1109,123 @@ func TestEditorPlayheadCapScrubAndShiftSelect(t *testing.T) {
 		t.Fatalf("playhead changed after Shift+click on cap: got %v, want %v", ed.playhead, basePlayhead)
 	}
 }
+
+func TestEditorDeleteScene(t *testing.T) {
+	t.Parallel()
+
+	t.Run("d and KeyDelete delete selected scene with undo/redo", func(t *testing.T) {
+		t.Parallel()
+		ed, _ := newTestEditor(t, Options{FPS: 10})
+		ed.doc.Spans = []SpanItem{
+			{ID: 1, Type: event.SpanScene, Name: "intro", Start: 0, End: 6 * time.Second},
+			{ID: 2, Type: event.SpanHidden, Name: "secret", Start: 2 * time.Second, End: 4 * time.Second},
+			{ID: 3, Type: event.SpanScene, Name: "", Start: 6 * time.Second, End: 10 * time.Second},
+		}
+		ed.doc.Normalize()
+		ed.doc.MarkSaved()
+		ed.selectedSpan = 0
+
+		// 'd' deletes "intro" scene, keeps nested hidden span with Parent=0.
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'd'})
+		if len(ed.doc.Spans) != 2 {
+			t.Fatalf("expected 2 spans after 'd', got %+v", ed.doc.Spans)
+		}
+		if ed.doc.Spans[0].Type != event.SpanHidden || ed.doc.Spans[0].Parent != 0 {
+			t.Fatalf("expected nested hidden span intact with Parent=0, got %+v", ed.doc.Spans[0])
+		}
+		if ed.StatusToast() != "Deleted scene intro" {
+			t.Fatalf("toast = %q, want %q", ed.StatusToast(), "Deleted scene intro")
+		}
+		if !ed.doc.Dirty() || !ed.hist.CanUndo() {
+			t.Fatalf("expected dirty and undoable after delete, dirty=%v canUndo=%v", ed.doc.Dirty(), ed.hist.CanUndo())
+		}
+
+		// Undo restores scene and clean state.
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyCtrlZ})
+		if len(ed.doc.Spans) != 3 || ed.doc.Dirty() {
+			t.Fatalf("expected 3 clean spans after undo, len=%d dirty=%v", len(ed.doc.Spans), ed.doc.Dirty())
+		}
+		if ed.doc.Spans[1].Parent != ed.doc.Spans[0].ID {
+			t.Fatalf("expected hidden parent restored after undo, spans=%+v", ed.doc.Spans)
+		}
+
+		// Redo reapplies delete.
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyCtrlY})
+		if len(ed.doc.Spans) != 2 || !ed.doc.Dirty() {
+			t.Fatalf("expected 2 dirty spans after redo, len=%d dirty=%v", len(ed.doc.Spans), ed.doc.Dirty())
+		}
+
+		// KeyDelete deletes unnamed scene at index 1 using fallback name "scene".
+		ed.selectedSpan = 1
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDelete})
+		if len(ed.doc.Spans) != 1 || ed.doc.Spans[0].Type != event.SpanHidden {
+			t.Fatalf("expected only hidden span left after KeyDelete, got %+v", ed.doc.Spans)
+		}
+		if ed.selectedSpan != 0 {
+			t.Fatalf("expected selectedSpan clamped to 0, got %d", ed.selectedSpan)
+		}
+		if ed.StatusToast() != "Deleted scene scene" {
+			t.Fatalf("toast = %q, want %q", ed.StatusToast(), "Deleted scene scene")
+		}
+	})
+
+	t.Run("no selection and hidden span leave doc unchanged", func(t *testing.T) {
+		t.Parallel()
+		ed, _ := newTestEditor(t, Options{FPS: 10})
+		ed.doc.Spans = []SpanItem{
+			{ID: 1, Type: event.SpanHidden, Name: "secret", Start: 1 * time.Second, End: 3 * time.Second},
+		}
+		ed.doc.Normalize()
+		ed.doc.MarkSaved()
+
+		ed.selectedSpan = -1
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'd'})
+		if len(ed.doc.Spans) != 1 || ed.doc.Dirty() {
+			t.Fatalf("expected doc unchanged with no selection, spans=%d dirty=%v", len(ed.doc.Spans), ed.doc.Dirty())
+		}
+		if ed.StatusToast() != "No span selected" {
+			t.Fatalf("toast = %q, want %q", ed.StatusToast(), "No span selected")
+		}
+
+		ed.selectedSpan = 0
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'd'})
+		if len(ed.doc.Spans) != 1 || ed.doc.Dirty() {
+			t.Fatalf("expected doc unchanged for SpanHidden, spans=%d dirty=%v", len(ed.doc.Spans), ed.doc.Dirty())
+		}
+		if ed.StatusToast() != "Use u to unhide a hidden span" {
+			t.Fatalf("toast = %q, want %q", ed.StatusToast(), "Use u to unhide a hidden span")
+		}
+	})
+
+	t.Run("modal precedence in RenamePrompt and QuitPrompt", func(t *testing.T) {
+		t.Parallel()
+		ed, _ := newTestEditor(t, Options{FPS: 10})
+		ed.doc.Spans = []SpanItem{
+			{ID: 1, Type: event.SpanScene, Name: "intro", Start: 0, End: 5 * time.Second},
+		}
+		ed.doc.Normalize()
+		ed.doc.MarkSaved()
+		ed.selectedSpan = 0
+
+		// Typing 'd' inside RenamePrompt inserts 'd' instead of deleting scene.
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'r'})
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'd'})
+		if !ed.renamePrompt.Active || ed.renamePrompt.Input != "introd" {
+			t.Fatalf("expected renamePrompt input %q, got %+v", "introd", ed.renamePrompt)
+		}
+		if len(ed.doc.Spans) != 1 {
+			t.Fatalf("expected scene preserved while typing 'd' in RenamePrompt, got %+v", ed.doc.Spans)
+		}
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyEsc})
+
+		// 'd' inside QuitPrompt discards & quits instead of deleting scene.
+		ed.quitPrompt = true
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'd'})
+		if !ed.quit || ed.quitPrompt {
+			t.Fatalf("expected QuitPrompt 'd' to quit, quit=%v quitPrompt=%v", ed.quit, ed.quitPrompt)
+		}
+		if len(ed.doc.Spans) != 1 {
+			t.Fatalf("expected scene preserved when discarding in QuitPrompt, got %+v", ed.doc.Spans)
+		}
+	})
+}

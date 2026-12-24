@@ -1394,13 +1394,15 @@ func TestRenderAddSceneButtonPromptAndHelp(t *testing.T) {
 		}
 	}
 
-	// Help modal lists 'a add scene'.
+	// Help modal lists 'a add scene' and 'd del scene'.
 	st.RenamePrompt = RenamePrompt{}
 	st.HelpOpen = true
 	helpFrame, _ := RenderChrome(stdLayout, st)
 	helpPlain := ansi.Strip(helpFrame)
-	if !strings.Contains(helpPlain, "a add scene") {
-		t.Errorf("help modal missing %q", "a add scene")
+	for _, want := range []string{"a add scene", "d del scene"} {
+		if !strings.Contains(helpPlain, want) {
+			t.Errorf("help modal missing %q", want)
+		}
 	}
 }
 

@@ -1794,7 +1794,7 @@ func renderHelpModal(b *strings.Builder, layout Layout) {
 	rows := []helpRow{
 		{"Playback", "Space play/pause  ,/. step  ←/→ scrub  Home/End trim"},
 		{"Trim    ", "[ / ] set in/out  { / } clear  p / n jump boundary"},
-		{"Edit    ", "h hide sel  u unhide  x split  r rename  a add scene  m mark sel"},
+		{"Edit    ", "h/u (un)hide x split r rename a add scene d del scene"},
 		{"Options ", "s speed  o loop  v show hidden  +/- zoom  0 reset"},
 		{"List    ", "Tab / L toggle spans  ↑/↓ or j/k select span"},
 		{"History ", "^Z undo  ^Y redo  ^S save  q quit"},

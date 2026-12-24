@@ -384,6 +384,28 @@ func (d *Doc) AddScene(start, end time.Duration, name string) (SpanItem, error) 
 	return SpanItem{}, ErrSpanNotFound
 }
 
+// DeleteScene removes the SpanScene with the given ID and normalizes the
+// document so any nested SpanHidden spans remain intact with Parent reset to 0.
+// Non-scene spans are rejected without mutation.
+func (d *Doc) DeleteScene(id uint64) error {
+	idx := -1
+	for i := range d.Spans {
+		if d.Spans[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return ErrSpanNotFound
+	}
+	if d.Spans[idx].Type != event.SpanScene {
+		return fmt.Errorf("edit: span %d is not a scene", id)
+	}
+	d.Spans = slices.Delete(d.Spans, idx, idx+1)
+	d.Normalize()
+	return nil
+}
+
 func (d *Doc) sceneOverlaps(start, end time.Duration) bool {
 	for _, s := range d.Spans {
 		if s.Type == event.SpanScene && start < s.End && end > s.Start {

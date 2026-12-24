@@ -720,3 +720,94 @@ func TestAddScene(t *testing.T) {
 		}
 	})
 }
+
+func TestDeleteScene(t *testing.T) {
+	t.Parallel()
+
+	t.Run("removes scene, preserves nested hidden with parent 0, and undo/redo", func(t *testing.T) {
+		t.Parallel()
+		d := NewDoc(12*time.Second, nil, Trim{}, []spans.Span{
+			{ID: 1, Type: event.SpanScene, Name: "intro", Start: 0, End: 8 * time.Second},
+			{ID: 2, Type: event.SpanHidden, Name: "secret", Start: 2 * time.Second, End: 4 * time.Second},
+			{ID: 3, Type: event.SpanScene, Name: "outro", Start: 8 * time.Second, End: 12 * time.Second},
+		})
+		if len(d.Spans) != 3 || d.Spans[1].Type != event.SpanHidden || d.Spans[1].Parent != d.Spans[0].ID {
+			t.Fatalf("unexpected initial spans: %+v", d.Spans)
+		}
+		h := NewHistory(16)
+		before := d.Snapshot()
+
+		if err := d.DeleteScene(d.Spans[0].ID); err != nil {
+			t.Fatalf("DeleteScene: %v", err)
+		}
+		if d.Rev != 0 || d.Dirty() {
+			t.Fatalf("expected Rev=0 and Dirty()=false after DeleteScene before Commit, got Rev=%d Dirty=%v", d.Rev, d.Dirty())
+		}
+		if len(d.Spans) != 2 {
+			t.Fatalf("expected 2 spans after DeleteScene, got %+v", d.Spans)
+		}
+		if d.Spans[0].Type != event.SpanHidden || d.Spans[0].Name != "secret" || d.Spans[0].Start != 2*time.Second || d.Spans[0].End != 4*time.Second || d.Spans[0].Parent != 0 {
+			t.Fatalf("expected nested hidden span intact with Parent=0, got %+v", d.Spans[0])
+		}
+		if d.Spans[1].Type != event.SpanScene || d.Spans[1].Name != "outro" {
+			t.Fatalf("expected outro scene preserved, got %+v", d.Spans[1])
+		}
+
+		if !h.Commit(d, "delete scene intro", before) {
+			t.Fatal("expected History.Commit to record DeleteScene")
+		}
+		if d.Rev != 1 || !d.Dirty() {
+			t.Fatalf("expected Rev=1 and Dirty()=true after Commit, got Rev=%d Dirty=%v", d.Rev, d.Dirty())
+		}
+		after := d.Snapshot()
+
+		if _, ok := h.Undo(d); !ok {
+			t.Fatal("expected Undo to succeed")
+		}
+		if !d.Snapshot().Equal(before) {
+			t.Fatalf("after Undo got %+v, want %+v", d.Snapshot(), before)
+		}
+		if d.Rev != 0 || d.Dirty() {
+			t.Fatalf("expected Rev=0 and Dirty()=false after Undo, got Rev=%d Dirty=%v", d.Rev, d.Dirty())
+		}
+
+		if _, ok := h.Redo(d); !ok {
+			t.Fatal("expected Redo to succeed")
+		}
+		if !d.Snapshot().Equal(after) {
+			t.Fatalf("after Redo got %+v, want %+v", d.Snapshot(), after)
+		}
+		if d.Rev != 1 || !d.Dirty() {
+			t.Fatalf("expected Rev=1 and Dirty()=true after Redo, got Rev=%d Dirty=%v", d.Rev, d.Dirty())
+		}
+	})
+
+	t.Run("missing id returns ErrSpanNotFound without mutation", func(t *testing.T) {
+		t.Parallel()
+		d := NewDoc(10*time.Second, nil, Trim{}, []spans.Span{
+			{ID: 1, Type: event.SpanScene, Name: "intro", Start: 0, End: 5 * time.Second},
+		})
+		before := d.Snapshot()
+		if err := d.DeleteScene(99); !errors.Is(err, ErrSpanNotFound) {
+			t.Fatalf("DeleteScene(99) err = %v, want %v", err, ErrSpanNotFound)
+		}
+		if !d.Snapshot().Equal(before) || d.Rev != 0 {
+			t.Fatalf("failed DeleteScene mutated doc: %+v rev=%d", d.Snapshot(), d.Rev)
+		}
+	})
+
+	t.Run("rejects SpanHidden without mutation", func(t *testing.T) {
+		t.Parallel()
+		d := NewDoc(10*time.Second, nil, Trim{}, []spans.Span{
+			{ID: 1, Type: event.SpanScene, Name: "intro", Start: 0, End: 5 * time.Second},
+			{ID: 2, Type: event.SpanHidden, Name: "secret", Start: 1 * time.Second, End: 2 * time.Second},
+		})
+		before := d.Snapshot()
+		if err := d.DeleteScene(d.Spans[1].ID); err == nil {
+			t.Fatal("expected error when deleting SpanHidden")
+		}
+		if !d.Snapshot().Equal(before) || d.Rev != 0 {
+			t.Fatalf("failed DeleteScene on SpanHidden mutated doc: %+v rev=%d", d.Snapshot(), d.Rev)
+		}
+	})
+}

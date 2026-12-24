@@ -522,6 +522,8 @@ func (e *Editor) HandleKey(ev InputEvent) {
 		e.moveSelectedSpan(-1)
 	case KeyDown:
 		e.moveSelectedSpan(1)
+	case KeyDelete:
+		e.deleteSelectedScene()
 	case KeyRune:
 		e.handleRune(ev)
 	}
@@ -661,6 +663,8 @@ func (e *Editor) handleRune(ev InputEvent) {
 		e.openRenamePrompt()
 	case 'a':
 		e.openAddScenePrompt()
+	case 'd':
+		e.deleteSelectedScene()
 	case 'q':
 		e.requestQuit()
 	case '?':
@@ -1255,6 +1259,31 @@ func (e *Editor) openAddScenePrompt() {
 		Create: true,
 		Start:  lo,
 		End:    hi,
+	}
+}
+
+func (e *Editor) deleteSelectedScene() {
+	if e.selectedSpan < 0 || e.selectedSpan >= len(e.doc.Spans) {
+		e.statusToast = "No span selected"
+		return
+	}
+	s := e.doc.Spans[e.selectedSpan]
+	if s.Type == event.SpanHidden {
+		e.statusToast = "Use u to unhide a hidden span"
+		return
+	}
+	name := s.Name
+	if name == "" {
+		name = "scene"
+	}
+	before := e.doc.Snapshot()
+	if err := e.doc.DeleteScene(s.ID); err != nil {
+		e.statusToast = fmt.Sprintf("Delete scene failed: %v", err)
+		return
+	}
+	e.clampSelectedSpan()
+	if e.hist.Commit(e.doc, fmt.Sprintf("delete scene %s", name), before) {
+		e.statusToast = fmt.Sprintf("Deleted scene %s", name)
 	}
 }
 
