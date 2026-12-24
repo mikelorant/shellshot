@@ -50,11 +50,32 @@ func TestHiddenCut(t *testing.T) {
 		{From: 8 * sec, To: 12 * sec, Skip: true},
 		{From: 20 * sec, To: 22 * sec, Skip: true},
 	}
-	count, total := hiddenCut(segs, 10*sec)
+	count, total := hiddenCut(segs, 0, 10*sec)
 	if count != 2 || total != 4*sec { // [1s,3s) and [8s,10s): the last starts after the end
 		t.Errorf("hiddenCut() = %d, %v, want 2, 4s", count, total)
 	}
-	if count, total := hiddenCut(nil, 10*sec); count != 0 || total != 0 {
+	if count, total := hiddenCut(nil, 0, 10*sec); count != 0 || total != 0 {
 		t.Errorf("hiddenCut(nil) = %d, %v, want 0, 0", count, total)
+	}
+
+	// Scene window excludes pure prefix/suffix crop skips while counting
+	// hidden spans merged into them or extending past scene end.
+	sceneSegs := []timeline.Segment{
+		{From: 0, To: 2 * sec, Skip: true},        // pure prefix crop
+		{From: 4 * sec, To: 5 * sec, Skip: true},  // inner hidden
+		{From: 8 * sec, To: 15 * sec, Skip: true}, // suffix crop
+	}
+	if count, total := hiddenCut(sceneSegs, 2*sec, 8*sec); count != 1 || total != sec {
+		t.Errorf("scene hiddenCut() = %d, %v, want 1, 1s", count, total)
+	}
+	mergedSegs := []timeline.Segment{
+		{From: 0, To: 3 * sec, Skip: true},        // prefix crop + [2s,3s) hidden
+		{From: 7 * sec, To: 15 * sec, Skip: true}, // [7s,8s) hidden + suffix crop
+	}
+	if count, total := hiddenCut(mergedSegs, 2*sec, 8*sec); count != 2 || total != 2*sec {
+		t.Errorf("merged scene hiddenCut() = %d, %v, want 2, 2s", count, total)
+	}
+	if count, total := hiddenCut(sceneSegs, 2*sec, 2*sec); count != 0 || total != 0 {
+		t.Errorf("empty window hiddenCut() = %d, %v, want 0, 0", count, total)
 	}
 }

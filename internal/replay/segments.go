@@ -31,13 +31,18 @@ func countIdleCapped(frames []snapshot.Frame, segs []timeline.Segment, limit tim
 	return n
 }
 
-// hiddenCut returns how many Skip segments start by recorded, and how much of
-// the recording clock up to recorded they cover.
-func hiddenCut(segs []timeline.Segment, recorded time.Duration) (count int, total time.Duration) {
+// hiddenCut returns how many Skip segments overlap [from, to), and how much
+// of [from, to) they cover.
+func hiddenCut(segs []timeline.Segment, from, to time.Duration) (count int, total time.Duration) {
 	for _, s := range segs {
-		if s.Skip && s.From < recorded {
+		if !s.Skip {
+			continue
+		}
+		start := max(s.From, from)
+		end := min(s.To, to)
+		if end > start {
 			count++
-			total += min(s.To, recorded) - s.From
+			total += end - start
 		}
 	}
 	return count, total

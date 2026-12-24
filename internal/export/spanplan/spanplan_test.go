@@ -477,6 +477,8 @@ func TestBuildSceneSelection(t *testing.T) {
 		opts     Options
 		wantSegs []timeline.Segment
 		wantB    []time.Duration
+		wantFrom time.Duration
+		wantTo   time.Duration
 	}{
 		{
 			name:  "selects middle scene with hints and inner hidden",
@@ -489,7 +491,9 @@ func TestBuildSceneSelection(t *testing.T) {
 				{From: 6 * sec, To: 9 * sec, Speed: 4, IdleLimit: 500 * time.Millisecond, Hold: sec},
 				{From: 9 * sec, To: 12*sec + 1, Skip: true},
 			},
-			wantB: []time.Duration{4 * sec, 5 * sec, 6 * sec, 9 * sec},
+			wantB:    []time.Duration{4 * sec, 5 * sec, 6 * sec, 9 * sec},
+			wantFrom: 4 * sec,
+			wantTo:   9 * sec,
 		},
 		{
 			name:  "show hidden reveals hidden spans inside scene only",
@@ -500,7 +504,9 @@ func TestBuildSceneSelection(t *testing.T) {
 				{From: 4 * sec, To: 9 * sec, Speed: 4, IdleLimit: 500 * time.Millisecond, Hold: sec},
 				{From: 9 * sec, To: 12*sec + 1, Skip: true},
 			},
-			wantB: []time.Duration{4 * sec, 9 * sec},
+			wantB:    []time.Duration{4 * sec, 9 * sec},
+			wantFrom: 4 * sec,
+			wantTo:   9 * sec,
 		},
 		{
 			name:  "no hints keeps scene window and inner hidden cut",
@@ -511,7 +517,9 @@ func TestBuildSceneSelection(t *testing.T) {
 				{From: 5 * sec, To: 6 * sec, Skip: true},
 				{From: 9 * sec, To: 12*sec + 1, Skip: true},
 			},
-			wantB: []time.Duration{4 * sec, 5 * sec, 6 * sec, 9 * sec},
+			wantB:    []time.Duration{4 * sec, 5 * sec, 6 * sec, 9 * sec},
+			wantFrom: 4 * sec,
+			wantTo:   9 * sec,
 		},
 		{
 			name:  "no hints and show hidden still restricts to scene",
@@ -521,7 +529,9 @@ func TestBuildSceneSelection(t *testing.T) {
 				{From: 0, To: 4 * sec, Skip: true},
 				{From: 9 * sec, To: 12*sec + 1, Skip: true},
 			},
-			wantB: []time.Duration{4 * sec, 9 * sec},
+			wantB:    []time.Duration{4 * sec, 9 * sec},
+			wantFrom: 4 * sec,
+			wantTo:   9 * sec,
 		},
 		{
 			name:  "explicit speed and hold flags drop matching hints inside scene",
@@ -534,7 +544,9 @@ func TestBuildSceneSelection(t *testing.T) {
 				{From: 6 * sec, To: 9 * sec, IdleLimit: 500 * time.Millisecond},
 				{From: 9 * sec, To: 12*sec + 1, Skip: true},
 			},
-			wantB: []time.Duration{4 * sec, 5 * sec, 6 * sec, 9 * sec},
+			wantB:    []time.Duration{4 * sec, 5 * sec, 6 * sec, 9 * sec},
+			wantFrom: 4 * sec,
+			wantTo:   9 * sec,
 		},
 		{
 			name:  "scene starting at zero emits no prefix skip",
@@ -543,7 +555,9 @@ func TestBuildSceneSelection(t *testing.T) {
 			wantSegs: []timeline.Segment{
 				{From: 3 * sec, To: 6*sec + 1, Skip: true},
 			},
-			wantB: []time.Duration{3 * sec},
+			wantB:    []time.Duration{3 * sec},
+			wantFrom: 0,
+			wantTo:   3 * sec,
 		},
 		{
 			name:  "nil tail skips from scene end to MaxInt64",
@@ -553,7 +567,9 @@ func TestBuildSceneSelection(t *testing.T) {
 				{From: 0, To: 2 * sec, Skip: true},
 				{From: 5 * sec, To: math.MaxInt64, Skip: true},
 			},
-			wantB: []time.Duration{2 * sec, 5 * sec},
+			wantB:    []time.Duration{2 * sec, 5 * sec},
+			wantFrom: 2 * sec,
+			wantTo:   5 * sec,
 		},
 		{
 			name: "trailing hidden inside selected scene extends skip and preserves hold",
@@ -570,7 +586,9 @@ func TestBuildSceneSelection(t *testing.T) {
 				{From: 2 * sec, To: 5 * sec, Speed: 2},
 				{From: 5 * sec, To: 9*sec + 1, Speed: 2, Skip: true, Hold: sec},
 			},
-			wantB: []time.Duration{2 * sec, 5 * sec},
+			wantB:    []time.Duration{2 * sec, 5 * sec},
+			wantFrom: 2 * sec,
+			wantTo:   8 * sec,
 		},
 		{
 			name: "plain hidden touching scene start and end merges with prefix and suffix skips",
@@ -587,7 +605,9 @@ func TestBuildSceneSelection(t *testing.T) {
 				{From: 0, To: 3 * sec, Skip: true},
 				{From: 7 * sec, To: 10*sec + 1, Skip: true},
 			},
-			wantB: []time.Duration{3 * sec, 7 * sec},
+			wantB:    []time.Duration{3 * sec, 7 * sec},
+			wantFrom: 2 * sec,
+			wantTo:   8 * sec,
 		},
 		{
 			name: "hidden straddling scene bounds is clipped cleanly without overlap error",
@@ -607,7 +627,9 @@ func TestBuildSceneSelection(t *testing.T) {
 				{From: 5 * sec, To: 6 * sec, Speed: 2, Skip: true},
 				{From: 6 * sec, To: 8*sec + 1, Skip: true},
 			},
-			wantB: []time.Duration{2 * sec, 3 * sec, 5 * sec, 6 * sec},
+			wantB:    []time.Duration{2 * sec, 3 * sec, 5 * sec, 6 * sec},
+			wantFrom: 2 * sec,
+			wantTo:   6 * sec,
 		},
 	}
 	for _, tt := range tests {
@@ -622,6 +644,9 @@ func TestBuildSceneSelection(t *testing.T) {
 			}
 			if !reflect.DeepEqual(p.Boundaries, tt.wantB) {
 				t.Errorf("Boundaries = %v, want %v", p.Boundaries, tt.wantB)
+			}
+			if !p.HasScene || p.SceneFrom != tt.wantFrom || p.SceneTo != tt.wantTo {
+				t.Errorf("scene bounds = (%v, %v, %v), want (true, %v, %v)", p.HasScene, p.SceneFrom, p.SceneTo, tt.wantFrom, tt.wantTo)
 			}
 		})
 	}

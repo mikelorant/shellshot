@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mikelorant/shellshot/internal/export/timeline"
 	"github.com/mikelorant/shellshot/internal/snapshot"
 )
 
@@ -412,6 +413,36 @@ func TestPlayWithStats(t *testing.T) {
 			frames: []snapshot.Frame{frame(0, "a", "b")},
 			opts:   Options{Clear: true, Cols: 10, Rows: 2},
 			want:   Stats{Steps: 1, Shown: 1},
+		},
+		{
+			name:   "scene window excludes crop skips and caps recorded duration",
+			frames: []snapshot.Frame{frame(0, "a"), frame(200*ms, "b"), frame(400*ms, "c"), frame(600*ms, "d"), frame(1000*ms, "e")},
+			opts: Options{
+				HasScene:  true,
+				SceneFrom: 200 * ms,
+				SceneTo:   800 * ms,
+				Segments: []timeline.Segment{
+					{From: 0, To: 200 * ms, Skip: true},
+					{From: 400 * ms, To: 600 * ms, Skip: true},
+					{From: 800 * ms, To: 1001 * ms, Skip: true},
+				},
+			},
+			want: Stats{Steps: 2, Shown: 2, Planned: 400 * ms, Recorded: 600 * ms, HiddenCut: 1, HiddenTime: 200 * ms},
+		},
+		{
+			name:   "scene window truncated before scene end clamps recorded duration",
+			frames: []snapshot.Frame{frame(0, "a"), frame(200*ms, "b"), frame(500*ms, "c")},
+			opts: Options{
+				HasScene:  true,
+				SceneFrom: 200 * ms,
+				SceneTo:   800 * ms,
+				Segments: []timeline.Segment{
+					{From: 0, To: 200 * ms, Skip: true},
+					{From: 600 * ms, To: 700 * ms, Skip: true},
+					{From: 800 * ms, To: 900 * ms, Skip: true},
+				},
+			},
+			want: Stats{Steps: 2, Shown: 2, Planned: 300 * ms, Recorded: 300 * ms},
 		},
 		{
 			name: "no frames",

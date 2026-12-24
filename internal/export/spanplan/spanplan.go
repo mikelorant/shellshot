@@ -39,7 +39,7 @@ type Options struct {
 	// Scene, when non-empty, restricts the plan to the single named scene
 	// [Start, End). Time before Start and at or after End is skipped, while
 	// IgnoreHints, ShowHidden and the explicit flag overrides still apply
-	// inside that scene. A missing, empty or duplicate scene name is an error.
+	// inside that scene. A missing, duplicate or empty scene (End <= Start) is an error.
 	Scene string
 	// IgnoreHints drops every scene hint (--no-hints). Hidden spans are still
 	// cut out.
@@ -69,6 +69,10 @@ type Plan struct {
 	// last screen. Boundaries strictly after the start of a trailing hidden
 	// span (when Options.Tail is set) are omitted.
 	Boundaries []time.Duration
+	// HasScene reports whether Options.Scene restricted the plan to the
+	// recording-clock range [SceneFrom, SceneTo).
+	HasScene           bool
+	SceneFrom, SceneTo time.Duration
 }
 
 // Build plans found, the spans of one recording in begin order.
@@ -81,8 +85,8 @@ type Plan struct {
 //
 // When o.Scene is non-empty, only the matching named scene and hidden spans
 // clipped to [Start, End) are planned; time before Start and at or after End
-// is skipped so output stays within [Start, End). A missing, empty or
-// duplicate scene name returns an error.
+// is skipped so output stays within [Start, End). A missing, duplicate or
+// empty scene (End <= Start) returns an error.
 //
 // When o.Tail is set and no visible event occurs after the last hidden span
 // ends, that Skip segment is extended just past o.Tail.LastEvent (carrying any
@@ -161,6 +165,7 @@ func buildScene(found []spans.Span, o Options) (Plan, error) {
 		return Plan{}, err
 	}
 	plan.Segments, plan.Boundaries = restrictToScene(plan.Segments, plan.Boundaries, target.Start, target.End, o.Tail)
+	plan.HasScene, plan.SceneFrom, plan.SceneTo = true, target.Start, target.End
 	return plan, nil
 }
 

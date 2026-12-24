@@ -245,24 +245,29 @@ func TestReplayTrailingHiddenDoesNotLeakFinalFrame(t *testing.T) {
 func TestReplaySceneFlag(t *testing.T) {
 	t.Parallel()
 	path := multiSceneRecording(t)
-	run := func(args ...string) string {
+	run := func(args ...string) (string, string) {
 		t.Helper()
 		code, stdout, stderr := runReplayCmd(t, append([]string{path, "--fps", "10", "--clear", "--keep-leading-blank"}, args...)...)
 		if code != 0 {
 			t.Fatalf("replay %v: exit %d, stderr %q", args, code, stderr)
 		}
-		return stdout
+		return stdout, stderr
 	}
 
-	out := run("--scene", "demo", "--speed", "1000")
+	out, stderr := run("--scene", "demo", "--speed", "1000")
 	if strings.Contains(out, "SECRET") || strings.Contains(out, "abcdE") || strings.Contains(out, "abcdEf") {
 		t.Errorf("--scene demo showed hidden or post-scene text: %q", out)
 	}
 	if n := strings.Count(out, frameStart); n != 3 {
 		t.Errorf("--scene demo drew %d frames, want 3", n)
 	}
+	for _, want := range []string{"hidden       1 span cut, 0.3s", "0.8s recorded"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("--scene demo summary lacks %q:\n%s", want, stderr)
+		}
+	}
 
-	shown := run("--scene", "demo", "--show-hidden", "--speed", "1000")
+	shown, shownErr := run("--scene", "demo", "--show-hidden", "--speed", "1000")
 	if !strings.Contains(shown, "SECRET") {
 		t.Errorf("--scene demo --show-hidden lacked hidden text: %q", shown)
 	}
@@ -272,10 +277,27 @@ func TestReplaySceneFlag(t *testing.T) {
 	if n := strings.Count(shown, frameStart); n != 5 {
 		t.Errorf("--scene demo --show-hidden drew %d frames, want 5", n)
 	}
+	if strings.Contains(shownErr, "hidden  ") {
+		t.Errorf("--scene demo --show-hidden summary reports a cut:\n%s", shownErr)
+	}
+	if !strings.Contains(shownErr, "0.8s recorded") {
+		t.Errorf("--scene demo --show-hidden summary lacks scene duration:\n%s", shownErr)
+	}
+
+	// Without hints or hidden cuts, planned matches the scene duration (no saved note).
+	_, plainErr := run("--scene", "demo", "--no-hints", "--show-hidden")
+	if !strings.Contains(plainErr, "0.8s recorded") || strings.Contains(plainErr, "saved") || strings.Contains(plainErr, "hidden  ") {
+		t.Errorf("--scene demo --no-hints --show-hidden summary unexpected:\n%s", plainErr)
+	}
 
 	code, _, stderr := runReplayCmd(t, path, "--scene", "nope")
 	if code == 0 || !strings.Contains(stderr, "intro, demo, outro") {
 		t.Errorf("replay --scene nope: exit %d, stderr %q, want available scene list", code, stderr)
+	}
+
+	code, _, stderr = runReplayCmd(t, path, "--scene", "")
+	if code == 0 || !strings.Contains(stderr, "empty") {
+		t.Errorf(`replay --scene "": exit %d, stderr %q, want empty scene error`, code, stderr)
 	}
 }
 

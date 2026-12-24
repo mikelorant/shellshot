@@ -482,4 +482,54 @@ func TestExportSceneErrors(t *testing.T) {
 	if code == 0 || !strings.Contains(stderr, "2 scenes") {
 		t.Errorf("duplicate scene: exit %d, stderr %q, want duplicate-scene error", code, stderr)
 	}
+
+	code, stderr = runExportCmd(t, in, "-o", filepath.Join(t.TempDir(), "out.png"), "--scene", "")
+	if code == 0 || !strings.Contains(stderr, "empty") {
+		t.Errorf(`empty --scene "": exit %d, stderr %q, want empty scene error`, code, stderr)
+	}
+
+	code, stderr = runExportCmd(t, in, "-o", filepath.Join(t.TempDir(), "out.png"), "--scene", "", "--no-hints", "--show-hidden")
+	if code == 0 || !strings.Contains(stderr, "empty") {
+		t.Errorf(`empty --scene "" with --no-hints --show-hidden: exit %d, stderr %q, want empty scene error`, code, stderr)
+	}
+
+	empty := spanRecording(t, func(w *bin.Writer) {
+		span(t, w, 100, spanBegin(1, event.SpanScene, 0, "empty", event.SpanHints{}))
+		span(t, w, 100, spanEnd(1))
+		must(t, w.Exit(ms(200), 0))
+	})
+	code, stderr = runExportCmd(t, empty, "-o", filepath.Join(t.TempDir(), "out.png"), "--scene", "empty")
+	if code == 0 || !strings.Contains(stderr, "empty") {
+		t.Errorf("empty scene: exit %d, stderr %q, want empty-scene error", code, stderr)
+	}
+}
+
+func TestExportSceneIdleAndHoldOverrides(t *testing.T) {
+	t.Parallel()
+	in := spanRecording(t, func(w *bin.Writer) {
+		out(t, w, 100, "a")
+		span(t, w, 200, spanBegin(1, event.SpanScene, 0, "demo", event.SpanHints{Speed: 4000, Idle: ms(200), Hold: ms(500)}))
+		out(t, w, 300, "b")
+		out(t, w, 1000, "c")
+		span(t, w, 1200, spanEnd(1))
+		out(t, w, 1400, "d")
+		must(t, w.Exit(ms(1400), 0))
+	})
+
+	// Default inside demo [200, 1200):
+	//   200 "a" (100/4 = 25ms)
+	//   300 "ab" (700ms capped to 200ms, /4 = 50ms)
+	//   1000 "abc" (200/4 = 50ms + 500ms scene hold + 2000ms default hold = 2550ms)
+	base, _ := exportSpans(t, in, "--scene", "demo")
+	checkDelays(t, base, 25, 50, 2550)
+
+	// --idle-limit 10s replaces the 200ms idle hint; speed (4x) and hold (500ms + 2000ms) stay.
+	//   300 "ab" (700/4 = 175ms)
+	noIdle, _ := exportSpans(t, in, "--scene", "demo", "--idle-limit", "10s")
+	checkDelays(t, noIdle, 25, 175, 2550)
+
+	// --hold 1s drops the 500ms scene hold and sets final hold to 1s; speed (4x) and idle (200ms) stay.
+	//   1000 "abc" (200/4 = 50ms + 1000ms = 1050ms)
+	overrideHold, _ := exportSpans(t, in, "--scene", "demo", "--hold", "1s")
+	checkDelays(t, overrideHold, 25, 50, 1050)
 }

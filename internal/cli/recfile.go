@@ -200,6 +200,9 @@ func setSpanFlagOverrides(cmd *cobra.Command, o *spanplan.Options) {
 // hidden spans are in play, and it returns the zero plan for a recording
 // without spans. A malformed span ends the list early and is noted on stderr.
 func planSpans(cmd *cobra.Command, input string, o spanplan.Options) (spanplan.Plan, error) {
+	if fl := cmd.Flags().Lookup("scene"); fl != nil && fl.Changed && o.Scene == "" {
+		return spanplan.Plan{}, errors.New("--scene name must not be empty")
+	}
 	if o.IgnoreHints && o.ShowHidden && o.Scene == "" {
 		return spanplan.Plan{}, nil
 	}

@@ -47,6 +47,12 @@ type Options struct {
 	// limit and cut hidden ranges out, exactly as for export; see
 	// timeline.Options.Segments. Nil plays the recording as it is.
 	Segments []timeline.Segment
+	// HasScene, when true, says Segments crops playback to the selected
+	// scene's [SceneFrom, SceneTo) range on the recording clock. Stats then
+	// report Recorded as the scene's duration and count only hidden skips
+	// overlapping that range (not the crop skips outside it).
+	HasScene           bool
+	SceneFrom, SceneTo time.Duration
 	// Color renders style spans as SGR escapes; when false, output is plain
 	// text. See Render.
 	Color bool
@@ -64,13 +70,15 @@ type Stats struct {
 	// Played is the wall time from the first frame to the end of playback, on
 	// the monotonic clock. Planned is the sum of the step delays (what
 	// playback takes at the chosen speed and idle limit), and Recorded is the
-	// time of the last frame in the recording.
+	// time of the last frame in the recording (or the selected scene's
+	// duration when Options.HasScene is set).
 	Played, Planned, Recorded time.Duration
 	// IdleCapped is the number of pauses between frames that IdleLimit cut.
 	// Time inside a hidden range does not count towards a pause.
 	IdleCapped int
 	// HiddenCut is the number of hidden ranges (Skip segments) cut out of the
-	// recording and HiddenTime their total length on the recording clock.
+	// recording (or overlapping the selected scene when Options.HasScene is
+	// set) and HiddenTime their total length on the recording clock.
 	HiddenCut  int
 	HiddenTime time.Duration
 	// Cropped reports that a frame was cut to fit Options.Cols x Rows.
@@ -134,11 +142,18 @@ func PlayWithStats(ctx context.Context, src Source, w io.Writer, opts Options) (
 		}
 		frames = append(frames, f)
 	}
+	var lastFrameAt time.Duration
 	if n := len(frames); n > 0 {
-		stats.Recorded = frames[n-1].At
+		lastFrameAt = frames[n-1].At
 	}
+	winFrom, winTo := time.Duration(0), lastFrameAt
+	if opts.HasScene {
+		winFrom = opts.SceneFrom
+		winTo = max(opts.SceneFrom, min(lastFrameAt, opts.SceneTo))
+	}
+	stats.Recorded = winTo - winFrom
 	stats.IdleCapped = countIdleCapped(frames, opts.Segments, opts.IdleLimit)
-	stats.HiddenCut, stats.HiddenTime = hiddenCut(opts.Segments, stats.Recorded)
+	stats.HiddenCut, stats.HiddenTime = hiddenCut(opts.Segments, winFrom, winTo)
 	steps, err := timeline.Build(frames, timeline.Options{
 		Speed:            speed,
 		IdleLimit:        opts.IdleLimit,

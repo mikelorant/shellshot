@@ -91,6 +91,7 @@ func runReplay(cmd *cobra.Command, path string, fps int, opts replay.Options, sp
 		return fmt.Errorf("replay: %w", err)
 	}
 	opts.Segments = plan.Segments
+	opts.HasScene, opts.SceneFrom, opts.SceneTo = plan.HasScene, plan.SceneFrom, plan.SceneTo
 	it, src, closeAll, err := openFrames(path, fps, plan.Boundaries)
 	if err != nil {
 		return fmt.Errorf("replay: %w", err)
