@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mikelorant/shellshot/internal/recording/bin/event"
 	"github.com/mikelorant/shellshot/internal/script"
 	"github.com/mikelorant/shellshot/internal/script/keys"
 )
@@ -464,10 +465,14 @@ func TestTrailingHiddenDrainCapturesLateOutputInsideSpan(t *testing.T) {
 			t.Fatalf("t=%v: %v", now, err)
 		}
 		if step.Span != nil {
-			if step.Span.Event.Op == 1 {
+			switch step.Span.Event.Op {
+			case event.SpanBegin:
 				spanID = step.Span.Event.ID
 				events = append(events, rec{at: now, kind: "span-begin", text: step.Span.Event.Name})
-			} else {
+			case event.SpanEnd:
+				if step.Span.Event.ID != spanID {
+					t.Errorf("span-end id = %d, want %d", step.Span.Event.ID, spanID)
+				}
 				events = append(events, rec{at: now, kind: "span-end", text: fmt.Sprintf("%d", step.Span.Event.ID)})
 			}
 		}

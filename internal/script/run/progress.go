@@ -8,7 +8,8 @@ type Progress struct {
 	Total int
 	// Scope names where the current op sits: "NAME" for a scene, "hidden"
 	// for a hidden block, "NAME/hidden" for a hidden block in a scene, and
-	// "" outside any block and in the exit sequence.
+	// "" outside any block and on the exit op (a trailing hidden block's
+	// exit drain runs inside the hidden block and reports "hidden").
 	Scope string
 }
 
@@ -64,7 +65,7 @@ type progressTracker struct {
 	fn     func(Progress)
 	done   []int
 	total  int
-	scopes []string // scope of each op, "" for the ops of no step
+	scopes []string // scope of each op, "" outside any block
 	last   Progress
 	sent   bool
 }

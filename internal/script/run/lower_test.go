@@ -721,9 +721,10 @@ func TestExitDrainInsideTrailingHiddenBlock(t *testing.T) {
 		inside     bool
 		wantQuiet  time.Duration
 		wantSteps  int
-		wantTail   string
-		wantScene  string
-		wantScenes int
+		wantTail     string
+		wantScene    string
+		wantScenes   int
+		wantSceneDur time.Duration
 	}{
 		{
 			name:      "named trailing hidden block",
@@ -747,9 +748,10 @@ func TestExitDrainInsideTrailingHiddenBlock(t *testing.T) {
 			inside:     true,
 			wantQuiet:  DefaultSettle,
 			wantSteps:  2,
-			wantTail:   "settle end exit",
-			wantScene:  "demo",
-			wantScenes: 1,
+			wantTail:     "settle end exit",
+			wantScene:    "demo",
+			wantScenes:   1,
+			wantSceneDur: time.Second,
 		},
 		{
 			name:      "preamble settle inherited by trailing hidden drain",
@@ -832,9 +834,12 @@ func TestExitDrainInsideTrailingHiddenBlock(t *testing.T) {
 			if len(est.Scenes) != tt.wantScenes {
 				t.Fatalf("scenes = %d, want %d", len(est.Scenes), tt.wantScenes)
 			}
-			if tt.wantScenes == 1 && tt.wantScene == "demo" && strings.Contains(tt.src, "sleep 1s") {
-				if est.Scenes[0].Min != time.Second || est.Scenes[0].Max != time.Second {
-					t.Errorf("scene estimate = %v..%v, want 1s..1s (drain must not enter scene)", est.Scenes[0].Min, est.Scenes[0].Max)
+			if tt.wantScenes == 1 && tt.wantScene != "" && est.Scenes[0].Name != tt.wantScene {
+				t.Errorf("scene name = %q, want %q", est.Scenes[0].Name, tt.wantScene)
+			}
+			if tt.wantScenes == 1 && tt.wantSceneDur > 0 {
+				if est.Scenes[0].Min != tt.wantSceneDur || est.Scenes[0].Max != tt.wantSceneDur {
+					t.Errorf("scene estimate = %v..%v, want %v..%v (drain must not enter scene)", est.Scenes[0].Min, est.Scenes[0].Max, tt.wantSceneDur, tt.wantSceneDur)
 				}
 			}
 			drainIdx := n - 2
