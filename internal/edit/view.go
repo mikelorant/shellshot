@@ -68,10 +68,32 @@ const (
 	fgHiddenHatch  = "\x1b[38;2;140;64;92m"   // #8c405c hatch over #241820
 	fgHiddenBright = "\x1b[38;2;196;92;130m"  // #c45c82 hatch when ShowHidden ON
 	fgTrimHatch    = "\x1b[38;2;54;61;82m"    // #363d52 trimmed wing stipple
-	fgBarLow       = "\x1b[38;2;76;116;194m"  // #4c74c2 lower activity bar
 	fgBarMid       = "\x1b[38;2;108;154;232m" // #6c9ae8 mid activity bar
-	fgBarTrim      = "\x1b[38;2;58;66;88m"    // #3a4258 trimmed activity bar
 	fgBarBaseline  = "\x1b[38;2;58;69;98m"    // #3a4562 fallback baseline bar
+)
+
+type rgbStop struct {
+	pos     float64
+	r, g, b int
+}
+
+var (
+	activityStopsNormal = []rgbStop{
+		{0.00, 0x3b, 0x59, 0x98}, // #3b5998 deep blue
+		{0.25, 0x4c, 0x74, 0xc2}, // #4c74c2 steel blue
+		{0.55, 0x89, 0xb4, 0xfa}, // #89b4fa accent blue
+		{0.82, 0x7d, 0xcf, 0xff}, // #7dcfff bright cyan
+		{1.00, 0xb4, 0xf0, 0xff}, // #b4f0ff ice cyan
+	}
+	activityStopsSelected = []rgbStop{
+		{0.00, 0x4c, 0x9f, 0xd6}, // #4c9fd6
+		{0.55, 0x7d, 0xcf, 0xff}, // #7dcfff
+		{1.00, 0xd0, 0xf7, 0xff}, // #d0f7ff
+	}
+	activityStopsTrimmed = []rgbStop{
+		{0.00, 0x31, 0x37, 0x4a}, // #31374a
+		{1.00, 0x58, 0x63, 0x82}, // #586382
+	}
 )
 
 var eighthBlocks = [9]rune{' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
@@ -1108,28 +1130,13 @@ func renderTrack(
 				rowFromBottom := track.H - 1 - row
 				units := clampInt(actUnits[off]-rowFromBottom*8, 0, 8)
 				if units > 0 {
-					var barFg string
-					switch {
-					case sel:
-						barFg = fgCyan
-					case trim:
-						barFg = fgBarTrim
-					case rowFromBottom >= graphH-1 && graphH >= 3:
-						barFg = fgCyan
-					case rowFromBottom >= graphH/2 && graphH >= 2:
-						barFg = fgBlue
-					default:
-						barFg = fgBarLow
+					var frac float64
+					if graphH <= 1 {
+						frac = float64(units) / 8.0
+					} else {
+						frac = float64(rowFromBottom*8+units) / float64(maxUnits)
 					}
-					if units == 8 && rowFromBottom == 0 && graphH == 1 {
-						barFg = fgBlue
-						if sel {
-							barFg = fgCyan
-						} else if trim {
-							barFg = fgBarTrim
-						}
-					}
-					writeCell(cellBg+barFg, eighthBlocks[units])
+					writeCell(cellBg+activityBarColor(frac, sel, trim), eighthBlocks[units])
 				} else if trim {
 					writeCell(cellBg+fgTrimHatch, '░')
 				} else if row == track.H-1 {
@@ -2317,6 +2324,36 @@ func writeSegs(b *strings.Builder, segs []styledSeg) {
 		}
 		b.WriteString(s.text)
 	}
+}
+
+func activityBarColor(frac float64, sel, trim bool) string {
+	stops := activityStopsNormal
+	switch {
+	case sel:
+		stops = activityStopsSelected
+	case trim:
+		stops = activityStopsTrimmed
+	}
+	if math.IsNaN(frac) || frac <= 0 {
+		s := stops[0]
+		return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", s.r, s.g, s.b)
+	}
+	if frac >= 1 {
+		s := stops[len(stops)-1]
+		return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", s.r, s.g, s.b)
+	}
+	for i := 0; i < len(stops)-1; i++ {
+		a, b := stops[i], stops[i+1]
+		if frac <= b.pos {
+			t := (frac - a.pos) / (b.pos - a.pos)
+			r := int(math.Round(float64(a.r) + t*float64(b.r-a.r)))
+			g := int(math.Round(float64(a.g) + t*float64(b.g-a.g)))
+			bl := int(math.Round(float64(a.b) + t*float64(b.b-a.b)))
+			return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", r, g, bl)
+		}
+	}
+	s := stops[len(stops)-1]
+	return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", s.r, s.g, s.b)
 }
 
 func sampleActivity(activity []float64, col, totalCols int) float64 {

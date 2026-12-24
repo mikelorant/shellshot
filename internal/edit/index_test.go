@@ -656,6 +656,59 @@ func TestActivityBucketsEdgeCases(t *testing.T) {
 	}
 }
 
+func TestActivityBucketsAlignWithTimeToCol(t *testing.T) {
+	t.Parallel()
+
+	const (
+		trackW = 118
+		dur    = 24395700 * time.Microsecond // 24.3957s
+	)
+	track := Rect{X: 0, W: trackW}
+
+	// Verify isolated spikes match TimeToCol, including the 3.6363s burst
+	// from shellshot-20261224-200523.shot and the boundary timestamps.
+	spikes := []time.Duration{
+		0,
+		150 * time.Millisecond,
+		3636300 * time.Microsecond, // 3.6363s
+		3670 * time.Millisecond,
+		3700 * time.Millisecond,
+		12197850 * time.Microsecond,
+		20 * time.Second,
+		dur,
+	}
+	for _, spike := range spikes {
+		var h activityHistogram
+		// Fold to full recording duration so bucketNS matches LoadIndex.
+		h.add(dur, 1)
+		h.buckets = [activityBuckets]int64{}
+		h.total = 0
+		h.add(spike, 500)
+
+		idx := &Index{duration: dur, activity: h}
+		got := idx.ActivityBuckets(trackW, 0, dur)
+		if len(got) != trackW {
+			t.Fatalf("spike %v: len = %d, want %d", spike, len(got), trackW)
+		}
+		peakCol := 0
+		for i := 1; i < len(got); i++ {
+			if got[i] > got[peakCol] {
+				peakCol = i
+			}
+		}
+		wantCol := TimeToCol(spike, track, 0, dur)
+		if peakCol != wantCol || got[peakCol] != 1 {
+			t.Errorf("spike %v: peakCol=%d (val=%v), want TimeToCol=%d", spike, peakCol, got[peakCol], wantCol)
+		}
+
+		// Single-column window must put all activity in bin 0.
+		one := idx.ActivityBuckets(1, 0, dur)
+		if len(one) != 1 || one[0] != 1 {
+			t.Errorf("spike %v: ActivityBuckets(1) = %v, want [1]", spike, one)
+		}
+	}
+}
+
 func TestLoadIndexCapturesMarksInOrder(t *testing.T) {
 	t.Parallel()
 

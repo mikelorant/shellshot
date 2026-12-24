@@ -464,6 +464,173 @@ func TestRenderChromeActivityGraph(t *testing.T) {
 	assertHitsInBounds(t, compactHits, compact.Cols, compact.Rows)
 }
 
+func TestRenderChromeActivityGradient(t *testing.T) {
+	// Stop endpoints and clamping.
+	if got := activityBarColor(-1, false, false); got != "\x1b[38;2;59;89;152m" {
+		t.Errorf("normal(-1) = %q, want #3b5998", got)
+	}
+	if got := activityBarColor(math.NaN(), false, false); got != "\x1b[38;2;59;89;152m" {
+		t.Errorf("normal(NaN) = %q, want #3b5998", got)
+	}
+	if got := activityBarColor(2, false, false); got != "\x1b[38;2;180;240;255m" {
+		t.Errorf("normal(2) = %q, want #b4f0ff", got)
+	}
+	if got := activityBarColor(0, true, false); got != "\x1b[38;2;76;159;214m" {
+		t.Errorf("selected(0) = %q, want #4c9fd6", got)
+	}
+	if got := activityBarColor(1, true, false); got != "\x1b[38;2;208;247;255m" {
+		t.Errorf("selected(1) = %q, want #d0f7ff", got)
+	}
+	if got := activityBarColor(0, false, true); got != "\x1b[38;2;49;55;74m" {
+		t.Errorf("trimmed(0) = %q, want #31374a", got)
+	}
+	if got := activityBarColor(1, false, true); got != "\x1b[38;2;88;99;130m" {
+		t.Errorf("trimmed(1) = %q, want #586382", got)
+	}
+
+	// Render a multi-row track with trimmed, selected, and normal full-height spikes.
+	doc := sampleDoc()
+	doc.Duration = 10 * time.Second
+	doc.Spans = nil
+	doc.Trim = Trim{In: 2 * time.Second, Out: 10 * time.Second}
+
+	layout := ComputeLayout(120, 36, false)
+	track := layout.Track
+	if track.H < 4 {
+		t.Fatalf("expected track.H >= 4 for multi-row gradient test, got %d", track.H)
+	}
+	graphStartRow := 1
+	graphH := track.H - graphStartRow
+	maxUnits := graphH * 8
+
+	trimCol := TimeToCol(500*time.Millisecond, track, 0, doc.Duration)
+	selCol := TimeToCol(4*time.Second, track, 0, doc.Duration)
+	normCol := TimeToCol(7*time.Second, track, 0, doc.Duration)
+
+	act := make([]float64, track.W)
+	act[trimCol-track.X] = 1
+	act[selCol-track.X] = 1
+	act[normCol-track.X] = 1
+
+	st := sampleState(doc)
+	st.ViewStart = 0
+	st.ViewEnd = doc.Duration
+	st.Playhead = 9500 * time.Millisecond
+	st.Selection = Selection{HasSel: true, SelStart: 3500 * time.Millisecond, SelEnd: 4500 * time.Millisecond}
+	st.Activity = act
+
+	out, _ := RenderChrome(layout, st)
+	fgGrid := renderVirtualFgGrid(out, layout.Cols, layout.Rows)
+
+	seenNormal := make(map[string]bool)
+	for row := graphStartRow; row < track.H; row++ {
+		y := track.Y + row
+		rowFromBottom := track.H - 1 - row
+		frac := float64(rowFromBottom*8+8) / float64(maxUnits)
+
+		gotNorm := fgGrid[y][normCol]
+		wantNorm := activityBarColor(frac, false, false)
+		if gotNorm != wantNorm {
+			t.Errorf("row %d normal fg = %q, want %q", row, gotNorm, wantNorm)
+		}
+		seenNormal[gotNorm] = true
+
+		gotSel := fgGrid[y][selCol]
+		wantSel := activityBarColor(frac, true, false)
+		if gotSel != wantSel {
+			t.Errorf("row %d selected fg = %q, want %q", row, gotSel, wantSel)
+		}
+
+		gotTrim := fgGrid[y][trimCol]
+		wantTrim := activityBarColor(frac, false, true)
+		if gotTrim != wantTrim {
+			t.Errorf("row %d trimmed fg = %q, want %q", row, gotTrim, wantTrim)
+		}
+
+		if gotNorm == gotSel || gotNorm == gotTrim || gotSel == gotTrim {
+			t.Errorf("row %d expected distinct normal/selected/trimmed colors, got %q / %q / %q", row, gotNorm, gotSel, gotTrim)
+		}
+	}
+	if len(seenNormal) != graphH {
+		t.Errorf("expected %d distinct normal gradient colors across rows, got %d: %v", graphH, len(seenNormal), seenNormal)
+	}
+
+	// Single-row track uses bar intensity (units/8) for its gradient.
+	oneRow := layout
+	oneRow.Track = Rect{X: track.X, Y: track.Y, W: track.W, H: 1}
+	lowCol := TimeToCol(6*time.Second, oneRow.Track, 0, doc.Duration)
+	highCol := TimeToCol(8*time.Second, oneRow.Track, 0, doc.Duration)
+	oneAct := make([]float64, oneRow.Track.W)
+	oneAct[lowCol-oneRow.Track.X] = 0.25 // units = 2
+	oneAct[highCol-oneRow.Track.X] = 1.0 // units = 8
+	st.Activity = oneAct
+	st.Selection = Selection{}
+	oneOut, _ := RenderChrome(oneRow, st)
+	oneFg := renderVirtualFgGrid(oneOut, oneRow.Cols, oneRow.Rows)
+	lowFg := oneFg[oneRow.Track.Y][lowCol]
+	highFg := oneFg[oneRow.Track.Y][highCol]
+	if lowFg != activityBarColor(2.0/8.0, false, false) {
+		t.Errorf("1-row low bar fg = %q, want %q", lowFg, activityBarColor(2.0/8.0, false, false))
+	}
+	if highFg != activityBarColor(1.0, false, false) {
+		t.Errorf("1-row high bar fg = %q, want %q", highFg, activityBarColor(1.0, false, false))
+	}
+	if lowFg == highFg {
+		t.Errorf("1-row graph expected distinct colors for low vs high bars, both %q", lowFg)
+	}
+}
+
+func renderVirtualFgGrid(out string, cols, rows int) [][]string {
+	grid := make([][]string, rows)
+	for y := range grid {
+		grid[y] = make([]string, cols)
+	}
+	r, c := 0, 0
+	curFg := ""
+	i := 0
+	for i < len(out) {
+		if out[i] == 0x1b && i+1 < len(out) && out[i+1] == '[' {
+			j := i + 2
+			for j < len(out) && (out[j] < 0x40 || out[j] > 0x7e) {
+				j++
+			}
+			if j < len(out) {
+				cmd := out[j]
+				params := out[i+2 : j]
+				switch cmd {
+				case 'H':
+					parts := strings.Split(params, ";")
+					if len(parts) == 2 {
+						rr, err1 := strconv.Atoi(parts[0])
+						cc, err2 := strconv.Atoi(parts[1])
+						if err1 == nil && err2 == nil {
+							r, c = rr-1, cc-1
+						}
+					}
+				case 'm':
+					if params == "0" || params == "" {
+						curFg = ""
+					} else if strings.HasPrefix(params, "38;2;") {
+						curFg = "\x1b[" + params + "m"
+					}
+				}
+				i = j + 1
+				continue
+			}
+		}
+		rn := []rune(out[i:])
+		ch := rn[0]
+		size := len(string(ch))
+		w := ansi.StringWidth(string(ch))
+		if r >= 0 && r < rows && c >= 0 && c < cols {
+			grid[r][c] = curFg
+		}
+		c += w
+		i += size
+	}
+	return grid
+}
+
 func TestRenderChromeClearsStaleTrackInterior(t *testing.T) {
 	doc := sampleDoc()
 	for _, tc := range []struct {

@@ -30,13 +30,13 @@ const (
 	maxCachedFrames = 1800
 	// activityBuckets is the fixed power-of-two bucket count for the output
 	// byte-density histogram recorded during LoadIndex.
-	activityBuckets = 512
+	activityBuckets = 2048
 )
 
 // activityHistogram tracks KindOut byte counts in a fixed-size, power-of-two
 // folding histogram over [0, activityBuckets*bucketNS). Whenever an event falls
 // past the current span, adjacent bucket pairs are summed and bucketNS doubles,
-// keeping memory constant (4 KiB) and updates O(1) amortized per KindOut event.
+// keeping memory constant (16 KiB) and updates O(1) amortized per KindOut event.
 type activityHistogram struct {
 	buckets  [activityBuckets]int64
 	bucketNS uint64 // width of one bucket in nanoseconds; 0 means uninitialized
@@ -301,8 +301,10 @@ func (idx *Index) CacheCapped() bool {
 // alongside large output dumps, and zoomed windows use the full [0, 1] range.
 //
 // The requested [start, end] window is not clamped to [0, duration]; intervals
-// outside [0, duration] contribute zero. Returns nil when idx is nil, n <= 0,
-// end <= start, or the recording has no KindOut bytes.
+// outside [0, duration] contribute zero. For n > 1, bin i covers the exact
+// interval that TimeToCol rounds to column i (half-width bins at edges,
+// full-width centered bins in the interior). Returns nil when idx is nil,
+// n <= 0, end <= start, or the recording has no KindOut bytes.
 func (idx *Index) ActivityBuckets(n int, start, end time.Duration) []float64 {
 	if idx == nil || n <= 0 || end <= start || idx.activity.total <= 0 {
 		return nil
@@ -319,7 +321,10 @@ func (idx *Index) ActivityBuckets(n int, start, end time.Duration) []float64 {
 		return out
 	}
 
-	binWidth := (winEnd - winStart) / float64(n)
+	var step float64
+	if n > 1 {
+		step = (winEnd - winStart) / float64(n-1)
+	}
 	durF := float64(idx.duration)
 	for b := first; b <= last; b++ {
 		count := idx.activity.buckets[b]
@@ -333,7 +338,7 @@ func (idx *Index) ActivityBuckets(n int, start, end time.Duration) []float64 {
 			out[n-1] += float64(count)
 			continue
 		}
-		accumulateActivityBucket(out, count, b0, bw, winStart, winEnd, binWidth)
+		accumulateActivityBucket(out, count, b0, bw, winStart, winEnd, step)
 	}
 
 	normalizeActivitySqrt(out)
@@ -354,21 +359,22 @@ func activityBucketRange(winStart, winEnd, bw float64) (first, last int, ok bool
 	return first, last, true
 }
 
-func accumulateActivityBucket(out []float64, count int64, b0, bw, winStart, winEnd, binWidth float64) {
+func accumulateActivityBucket(out []float64, count int64, b0, bw, winStart, winEnd, step float64) {
 	lo := max(b0, winStart)
 	hi := min(b0+bw, winEnd)
 	if hi <= lo {
 		return
 	}
 	n := len(out)
-	iStart := min(max(int(math.Floor((lo-winStart)/binWidth)), 0), n-1)
-	iEnd := min(max(int(math.Floor((hi-winStart)/binWidth)), 0), n-1)
+	if n == 1 {
+		out[0] += float64(count) * ((hi - lo) / bw)
+		return
+	}
+	iStart := min(max(int(math.Floor((lo-winStart)/step+0.5)), 0), n-1)
+	iEnd := min(max(int(math.Floor((hi-winStart)/step+0.5)), 0), n-1)
 	for i := iStart; i <= iEnd; i++ {
-		o0 := winStart + float64(i)*binWidth
-		o1 := o0 + binWidth
-		if i == n-1 {
-			o1 = winEnd
-		}
+		o0 := max(winStart, winStart+(float64(i)-0.5)*step)
+		o1 := min(winEnd, winStart+(float64(i)+0.5)*step)
 		if ov := min(hi, o1) - max(lo, o0); ov > 0 {
 			out[i] += float64(count) * (ov / bw)
 		}
