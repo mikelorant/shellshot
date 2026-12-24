@@ -918,3 +918,61 @@ func TestRenderTrackTrimHandlesHalfBlocks(t *testing.T) {
 		t.Fatalf("expected both HitTrimIn and HitTrimOut regions, got foundIn=%v foundOut=%v", foundIn, foundOut)
 	}
 }
+
+func TestRenderTransportToggleWidthsStable(t *testing.T) {
+	findBtn := func(t *testing.T, hits []HitRegion, id ButtonID) Rect {
+		t.Helper()
+		for _, hr := range hits {
+			if hr.Kind == HitButton && hr.Button == id {
+				return hr.Rect
+			}
+		}
+		t.Fatalf("missing HitButton %v", id)
+		return Rect{}
+	}
+
+	cases := []struct {
+		name string
+		cols int
+		rows int
+	}{
+		{name: "standard", cols: 120, rows: 36},
+		{name: "compact", cols: 80, rows: 24},
+	}
+
+	buttons := []ButtonID{BtnSpeed, BtnLoop, BtnShowHidden}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := sampleDoc()
+			layout := ComputeLayout(tc.cols, tc.rows, false)
+			var base map[ButtonID]Rect
+
+			for _, loop := range []bool{false, true} {
+				for _, showHidden := range []bool{false, true} {
+					st := sampleState(doc)
+					st.Loop = loop
+					st.ShowHidden = showHidden
+
+					_, hits := RenderChrome(layout, st)
+					cur := make(map[ButtonID]Rect, len(buttons))
+					for _, btn := range buttons {
+						cur[btn] = findBtn(t, hits, btn)
+					}
+
+					if base == nil {
+						base = cur
+						continue
+					}
+
+					for _, btn := range buttons {
+						if cur[btn].X != base[btn].X || cur[btn].W != base[btn].W {
+							t.Errorf("loop=%v showHidden=%v btn=%v rect=(X:%d W:%d), want (X:%d W:%d)",
+								loop, showHidden, btn, cur[btn].X, cur[btn].W, base[btn].X, base[btn].W)
+						}
+					}
+				}
+			}
+		})
+	}
+}

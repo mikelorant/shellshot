@@ -539,12 +539,12 @@ func renderTransport(b *strings.Builder, layout Layout, st ViewState, dur, kept 
 	loopLabel := " ↻ Loop OFF "
 	loopStyle := bgPill + fgMuted
 	if st.Loop {
-		loopLabel = " ↻ Loop ON "
+		loopLabel = " ↻ Loop ON  "
 		loopStyle = bgPillGreen + ansiBold + fgGreen
 	}
 	if compact {
 		if st.Loop {
-			loopLabel = " ↻ ON "
+			loopLabel = " ↻ ON  "
 		} else {
 			loopLabel = " ↻ OFF "
 		}
@@ -556,12 +556,12 @@ func renderTransport(b *strings.Builder, layout Layout, st ViewState, dur, kept 
 	hiddenLabel := " Show Hidden: OFF "
 	hiddenStyle := bgPill + fgMuted
 	if st.ShowHidden {
-		hiddenLabel = " Show Hidden: ON "
+		hiddenLabel = " Show Hidden: ON  "
 		hiddenStyle = bgHiddenStrong + ansiBold + fgRed
 	}
 	if compact {
 		if st.ShowHidden {
-			hiddenLabel = " 👁 ON "
+			hiddenLabel = " 👁 ON  "
 		} else {
 			hiddenLabel = " 👁 OFF "
 		}
