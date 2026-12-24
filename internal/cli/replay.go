@@ -27,7 +27,7 @@ func newReplayCmd() *cobra.Command {
 		spans            spanplan.Options
 	)
 	cmd := &cobra.Command{
-		Use:   "replay FILE [--speed f] [--idle-limit d] [--keep-leading-blank] [--show-hidden] [--no-hints] [--fps n] [--clear] [--no-crop] [-q] [--color auto|always|never]",
+		Use:   "replay FILE [--scene name] [--speed f] [--idle-limit d] [--keep-leading-blank] [--show-hidden] [--no-hints] [--fps n] [--clear] [--no-crop] [-q] [--color auto|always|never]",
 		Short: "Play a recording to stdout with its original timing",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

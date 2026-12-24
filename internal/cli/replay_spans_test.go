@@ -241,3 +241,64 @@ func TestReplayTrailingHiddenDoesNotLeakFinalFrame(t *testing.T) {
 		t.Errorf("--show-hidden replay lacks trailing hidden text: %q", shown)
 	}
 }
+
+func TestReplaySceneFlag(t *testing.T) {
+	t.Parallel()
+	path := multiSceneRecording(t)
+	run := func(args ...string) string {
+		t.Helper()
+		code, stdout, stderr := runReplayCmd(t, append([]string{path, "--fps", "10", "--clear", "--keep-leading-blank"}, args...)...)
+		if code != 0 {
+			t.Fatalf("replay %v: exit %d, stderr %q", args, code, stderr)
+		}
+		return stdout
+	}
+
+	out := run("--scene", "demo", "--speed", "1000")
+	if strings.Contains(out, "SECRET") || strings.Contains(out, "abcdE") || strings.Contains(out, "abcdEf") {
+		t.Errorf("--scene demo showed hidden or post-scene text: %q", out)
+	}
+	if n := strings.Count(out, frameStart); n != 3 {
+		t.Errorf("--scene demo drew %d frames, want 3", n)
+	}
+
+	shown := run("--scene", "demo", "--show-hidden", "--speed", "1000")
+	if !strings.Contains(shown, "SECRET") {
+		t.Errorf("--scene demo --show-hidden lacked hidden text: %q", shown)
+	}
+	if strings.Contains(shown, "abcdE") || strings.Contains(shown, "abcdEf") {
+		t.Errorf("--scene demo --show-hidden leaked post-scene output: %q", shown)
+	}
+	if n := strings.Count(shown, frameStart); n != 5 {
+		t.Errorf("--scene demo --show-hidden drew %d frames, want 5", n)
+	}
+
+	code, _, stderr := runReplayCmd(t, path, "--scene", "nope")
+	if code == 0 || !strings.Contains(stderr, "intro, demo, outro") {
+		t.Errorf("replay --scene nope: exit %d, stderr %q, want available scene list", code, stderr)
+	}
+}
+
+func TestReplaySceneWaits(t *testing.T) {
+	t.Parallel()
+	path := multiSceneRecording(t)
+	// Final frame "abcd" stays on screen until demo ends at t=1400, so its
+	// duration (200ms scaled) is included in the waits.
+	tests := []struct {
+		name  string
+		opts  replay.Options
+		spans spanplan.Options
+		want  []time.Duration
+	}{
+		{"hints and cut", replay.Options{}, spanplan.Options{Scene: "demo"}, durations(50, 100, 100)},
+		{"no hints", replay.Options{}, spanplan.Options{Scene: "demo", IgnoreHints: true}, durations(100, 200, 200)},
+		{"no hints and show hidden", replay.Options{}, spanplan.Options{Scene: "demo", IgnoreHints: true, ShowHidden: true}, durations(100, 200, 100, 200, 200)},
+		{"speed flag overrides hint", replay.Options{Speed: 4}, spanplan.Options{Scene: "demo", FlagSpeed: true}, durations(25, 50, 50)},
+	}
+	for _, tt := range tests {
+		got, _, _ := plannedWaits(t, path, tt.opts, tt.spans)
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: waits = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

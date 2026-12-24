@@ -1,7 +1,9 @@
 package spanplan
 
 import (
+	"math"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -449,6 +451,239 @@ func TestBuildTrailingHiddenWithTail(t *testing.T) {
 			}
 			if !reflect.DeepEqual(p.Boundaries, tt.wantB) {
 				t.Errorf("Boundaries = %v, want %v", p.Boundaries, tt.wantB)
+			}
+		})
+	}
+}
+
+func namedScene(id uint64, name string, from, to time.Duration, h event.SpanHints) spans.Span {
+	return spans.Span{ID: id, Type: event.SpanScene, Name: name, Hints: h, Start: from, End: to}
+}
+
+func TestBuildSceneSelection(t *testing.T) {
+	t.Parallel()
+	in := []spans.Span{
+		namedScene(1, "intro", 1*sec, 3*sec, event.SpanHints{Speed: 2000}),
+		hidden(2, 1, 2*sec, 2*sec+500*time.Millisecond),
+		namedScene(3, "demo", 4*sec, 9*sec, event.SpanHints{Speed: 4000, Idle: 500 * time.Millisecond, Hold: sec}),
+		hidden(4, 3, 5*sec, 6*sec),
+		namedScene(5, "outro", 10*sec, 12*sec, event.SpanHints{Speed: 3000}),
+	}
+	tail := &Tail{HasVisible: true, LastVisible: 11 * sec, LastEvent: 12 * sec}
+
+	tests := []struct {
+		name     string
+		found    []spans.Span
+		opts     Options
+		wantSegs []timeline.Segment
+		wantB    []time.Duration
+	}{
+		{
+			name:  "selects middle scene with hints and inner hidden",
+			found: in,
+			opts:  Options{Scene: "demo", Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 4 * sec, Skip: true},
+				{From: 4 * sec, To: 5 * sec, Speed: 4, IdleLimit: 500 * time.Millisecond},
+				{From: 5 * sec, To: 6 * sec, Speed: 4, IdleLimit: 500 * time.Millisecond, Skip: true},
+				{From: 6 * sec, To: 9 * sec, Speed: 4, IdleLimit: 500 * time.Millisecond, Hold: sec},
+				{From: 9 * sec, To: 12*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{4 * sec, 5 * sec, 6 * sec, 9 * sec},
+		},
+		{
+			name:  "show hidden reveals hidden spans inside scene only",
+			found: in,
+			opts:  Options{Scene: "demo", ShowHidden: true, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 4 * sec, Skip: true},
+				{From: 4 * sec, To: 9 * sec, Speed: 4, IdleLimit: 500 * time.Millisecond, Hold: sec},
+				{From: 9 * sec, To: 12*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{4 * sec, 9 * sec},
+		},
+		{
+			name:  "no hints keeps scene window and inner hidden cut",
+			found: in,
+			opts:  Options{Scene: "demo", IgnoreHints: true, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 4 * sec, Skip: true},
+				{From: 5 * sec, To: 6 * sec, Skip: true},
+				{From: 9 * sec, To: 12*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{4 * sec, 5 * sec, 6 * sec, 9 * sec},
+		},
+		{
+			name:  "no hints and show hidden still restricts to scene",
+			found: in,
+			opts:  Options{Scene: "demo", IgnoreHints: true, ShowHidden: true, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 4 * sec, Skip: true},
+				{From: 9 * sec, To: 12*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{4 * sec, 9 * sec},
+		},
+		{
+			name:  "explicit speed and hold flags drop matching hints inside scene",
+			found: in,
+			opts:  Options{Scene: "demo", FlagSpeed: true, FlagHold: true, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 4 * sec, Skip: true},
+				{From: 4 * sec, To: 5 * sec, IdleLimit: 500 * time.Millisecond},
+				{From: 5 * sec, To: 6 * sec, IdleLimit: 500 * time.Millisecond, Skip: true},
+				{From: 6 * sec, To: 9 * sec, IdleLimit: 500 * time.Millisecond},
+				{From: 9 * sec, To: 12*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{4 * sec, 5 * sec, 6 * sec, 9 * sec},
+		},
+		{
+			name:  "scene starting at zero emits no prefix skip",
+			found: []spans.Span{namedScene(1, "open", 0, 3*sec, event.SpanHints{})},
+			opts:  Options{Scene: "open", Tail: &Tail{HasVisible: true, LastVisible: 5 * sec, LastEvent: 6 * sec}},
+			wantSegs: []timeline.Segment{
+				{From: 3 * sec, To: 6*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{3 * sec},
+		},
+		{
+			name:  "nil tail skips from scene end to MaxInt64",
+			found: []spans.Span{namedScene(1, "only", 2*sec, 5*sec, event.SpanHints{})},
+			opts:  Options{Scene: "only"},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 2 * sec, Skip: true},
+				{From: 5 * sec, To: math.MaxInt64, Skip: true},
+			},
+			wantB: []time.Duration{2 * sec, 5 * sec},
+		},
+		{
+			name: "trailing hidden inside selected scene extends skip and preserves hold",
+			found: []spans.Span{
+				namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{Speed: 2000, Hold: sec}),
+				hidden(2, 1, 5*sec, 6*sec),
+			},
+			opts: Options{
+				Scene: "demo",
+				Tail:  &Tail{HasVisible: true, LastVisible: 5*sec + 500*time.Millisecond, LastEvent: 9 * sec},
+			},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 2 * sec, Skip: true},
+				{From: 2 * sec, To: 5 * sec, Speed: 2},
+				{From: 5 * sec, To: 9*sec + 1, Speed: 2, Skip: true, Hold: sec},
+			},
+			wantB: []time.Duration{2 * sec, 5 * sec},
+		},
+		{
+			name: "plain hidden touching scene start and end merges with prefix and suffix skips",
+			found: []spans.Span{
+				namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{}),
+				hidden(2, 1, 2*sec, 3*sec),
+				hidden(3, 1, 7*sec, 8*sec),
+			},
+			opts: Options{
+				Scene: "demo",
+				Tail:  &Tail{HasVisible: true, LastVisible: 10 * sec, LastEvent: 10 * sec},
+			},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 3 * sec, Skip: true},
+				{From: 7 * sec, To: 10*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{3 * sec, 7 * sec},
+		},
+		{
+			name: "hidden straddling scene bounds is clipped cleanly without overlap error",
+			found: []spans.Span{
+				namedScene(1, "demo", 2*sec, 6*sec, event.SpanHints{Speed: 2000}),
+				hidden(2, 0, 1*sec, 3*sec),
+				hidden(3, 0, 5*sec, 7*sec),
+			},
+			opts: Options{
+				Scene: "demo",
+				Tail:  &Tail{HasVisible: true, LastVisible: 8 * sec, LastEvent: 8 * sec},
+			},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 2 * sec, Skip: true},
+				{From: 2 * sec, To: 3 * sec, Speed: 2, Skip: true},
+				{From: 3 * sec, To: 5 * sec, Speed: 2},
+				{From: 5 * sec, To: 6 * sec, Speed: 2, Skip: true},
+				{From: 6 * sec, To: 8*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{2 * sec, 3 * sec, 5 * sec, 6 * sec},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p, err := Build(tt.found, tt.opts)
+			if err != nil {
+				t.Fatalf("Build() error = %v", err)
+			}
+			if !reflect.DeepEqual(p.Segments, tt.wantSegs) {
+				t.Errorf("Segments = %+v, want %+v", p.Segments, tt.wantSegs)
+			}
+			if !reflect.DeepEqual(p.Boundaries, tt.wantB) {
+				t.Errorf("Boundaries = %v, want %v", p.Boundaries, tt.wantB)
+			}
+		})
+	}
+}
+
+func TestBuildSceneErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		found     []spans.Span
+		scene     string
+		wantParts []string
+	}{
+		{
+			name:      "no scenes at all",
+			found:     []spans.Span{hidden(1, 0, sec, 2*sec)},
+			scene:     "demo",
+			wantParts: []string{`"demo"`, "no scenes"},
+		},
+		{
+			name:      "only unnamed scenes",
+			found:     []spans.Span{namedScene(1, "", sec, 2*sec, event.SpanHints{})},
+			scene:     "demo",
+			wantParts: []string{`"demo"`, "no named scenes"},
+		},
+		{
+			name: "missing scene lists available unique names in order",
+			found: []spans.Span{
+				namedScene(1, "intro", 0, sec, event.SpanHints{}),
+				namedScene(2, "demo", sec, 2*sec, event.SpanHints{}),
+				namedScene(3, "intro", 2*sec, 3*sec, event.SpanHints{}),
+			},
+			scene:     "missing",
+			wantParts: []string{`"missing"`, "intro, demo"},
+		},
+		{
+			name: "duplicate scene name is ambiguous",
+			found: []spans.Span{
+				namedScene(1, "demo", 0, sec, event.SpanHints{}),
+				namedScene(2, "demo", 2*sec, 3*sec, event.SpanHints{}),
+			},
+			scene:     "demo",
+			wantParts: []string{`"demo"`, "2 scenes", "unique"},
+		},
+		{
+			name:      "empty scene is rejected",
+			found:     []spans.Span{namedScene(1, "empty", 2*sec, 2*sec, event.SpanHints{})},
+			scene:     "empty",
+			wantParts: []string{`"empty"`, "empty"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := Build(tt.found, Options{Scene: tt.scene})
+			if err == nil {
+				t.Fatalf("Build(scene=%q) succeeded, want error", tt.scene)
+			}
+			for _, part := range tt.wantParts {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error %q does not contain %q", err.Error(), part)
+				}
 			}
 		})
 	}

@@ -10,8 +10,10 @@
 package spanplan
 
 import (
+	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mikelorant/shellshot/internal/export/timeline"
@@ -34,6 +36,11 @@ type Tail struct {
 
 // Options says which parts of the spans to leave out of the plan.
 type Options struct {
+	// Scene, when non-empty, restricts the plan to the single named scene
+	// [Start, End). Time before Start and at or after End is skipped, while
+	// IgnoreHints, ShowHidden and the explicit flag overrides still apply
+	// inside that scene. A missing, empty or duplicate scene name is an error.
+	Scene string
 	// IgnoreHints drops every scene hint (--no-hints). Hidden spans are still
 	// cut out.
 	IgnoreHints bool
@@ -72,6 +79,11 @@ type Plan struct {
 // hidden span under ShowHidden, an empty span) contributes neither a segment
 // nor boundaries. Nested spans are flattened with timeline.FlattenSegments.
 //
+// When o.Scene is non-empty, only the matching named scene and hidden spans
+// clipped to [Start, End) are planned; time before Start and at or after End
+// is skipped so output stays within [Start, End). A missing, empty or
+// duplicate scene name returns an error.
+//
 // When o.Tail is set and no visible event occurs after the last hidden span
 // ends, that Skip segment is extended just past o.Tail.LastEvent (carrying any
 // Hold from segments after it) and boundaries strictly after its Start are
@@ -79,6 +91,9 @@ type Plan struct {
 // non-visible event (such as EXIT) from leaking the post-hidden screen as the
 // final frame.
 func Build(found []spans.Span, o Options) (Plan, error) {
+	if o.Scene != "" {
+		return buildScene(found, o)
+	}
 	var (
 		ranges        []timeline.Segment
 		boundaries    []time.Duration
@@ -89,46 +104,175 @@ func Build(found []spans.Span, o Options) (Plan, error) {
 		if s.End <= s.Start {
 			continue
 		}
-		seg := timeline.Segment{From: s.Start, To: s.End}
 		switch s.Type {
 		case event.SpanHidden:
 			if o.ShowHidden {
 				continue
 			}
-			seg.Skip = true
+			ranges = append(ranges, timeline.Segment{From: s.Start, To: s.End, Skip: true})
+			boundaries = append(boundaries, s.Start, s.End)
 			hasHidden = true
 			lastHiddenEnd = max(lastHiddenEnd, s.End)
 		case event.SpanScene:
-			if o.IgnoreHints {
+			seg, ok := sceneSegment(s, o)
+			if !ok {
 				continue
 			}
-			if !o.FlagSpeed && s.Hints.Speed > 0 {
-				seg.Speed = float64(s.Hints.Speed) / 1000
-			}
-			if !o.FlagIdleLimit {
-				seg.IdleLimit = s.Hints.Idle
-			}
-			if !o.FlagHold {
-				seg.Hold = s.Hints.Hold
-			}
-			if seg.Speed == 0 && seg.IdleLimit == 0 && seg.Hold == 0 {
-				continue
-			}
-		default:
-			continue
+			ranges = append(ranges, seg)
+			boundaries = append(boundaries, seg.From, seg.To)
 		}
-		ranges = append(ranges, seg)
-		boundaries = append(boundaries, s.Start, s.End)
 	}
+	return finalizePlan(ranges, boundaries, hasHidden, lastHiddenEnd, o.Tail)
+}
+
+func buildScene(found []spans.Span, o Options) (Plan, error) {
+	target, err := selectScene(found, o.Scene)
+	if err != nil {
+		return Plan{}, err
+	}
+	var (
+		ranges        []timeline.Segment
+		boundaries    []time.Duration
+		hasHidden     bool
+		lastHiddenEnd time.Duration
+	)
+	if seg, ok := sceneSegment(target, o); ok {
+		ranges = append(ranges, seg)
+		boundaries = append(boundaries, seg.From, seg.To)
+	}
+	if !o.ShowHidden {
+		for _, s := range found {
+			if s.Type != event.SpanHidden {
+				continue
+			}
+			from := max(s.Start, target.Start)
+			to := min(s.End, target.End)
+			if to <= from {
+				continue
+			}
+			ranges = append(ranges, timeline.Segment{From: from, To: to, Skip: true})
+			boundaries = append(boundaries, from, to)
+			hasHidden = true
+			lastHiddenEnd = max(lastHiddenEnd, to)
+		}
+	}
+	plan, err := finalizePlan(ranges, boundaries, hasHidden, lastHiddenEnd, o.Tail)
+	if err != nil {
+		return Plan{}, err
+	}
+	plan.Segments, plan.Boundaries = restrictToScene(plan.Segments, plan.Boundaries, target.Start, target.End, o.Tail)
+	return plan, nil
+}
+
+func finalizePlan(ranges []timeline.Segment, boundaries []time.Duration, hasHidden bool, lastHiddenEnd time.Duration, tail *Tail) (Plan, error) {
 	segments, err := timeline.FlattenSegments(ranges)
 	if err != nil {
 		return Plan{}, err
 	}
 	boundaries = sortedUnique(boundaries)
-	if o.Tail != nil && hasHidden {
-		segments, boundaries = trimTrailingHidden(segments, boundaries, lastHiddenEnd, *o.Tail)
+	if tail != nil && hasHidden {
+		segments, boundaries = trimTrailingHidden(segments, boundaries, lastHiddenEnd, *tail)
 	}
 	return Plan{Segments: segments, Boundaries: boundaries}, nil
+}
+
+func sceneSegment(s spans.Span, o Options) (timeline.Segment, bool) {
+	if o.IgnoreHints {
+		return timeline.Segment{}, false
+	}
+	seg := timeline.Segment{From: s.Start, To: s.End}
+	if !o.FlagSpeed && s.Hints.Speed > 0 {
+		seg.Speed = float64(s.Hints.Speed) / 1000
+	}
+	if !o.FlagIdleLimit {
+		seg.IdleLimit = s.Hints.Idle
+	}
+	if !o.FlagHold {
+		seg.Hold = s.Hints.Hold
+	}
+	if seg.Speed == 0 && seg.IdleLimit == 0 && seg.Hold == 0 {
+		return timeline.Segment{}, false
+	}
+	return seg, true
+}
+
+func selectScene(found []spans.Span, name string) (spans.Span, error) {
+	var (
+		matches  []spans.Span
+		hasScene bool
+		names    []string
+		seen     = map[string]bool{}
+	)
+	for _, s := range found {
+		if s.Type != event.SpanScene {
+			continue
+		}
+		hasScene = true
+		if s.Name != "" && !seen[s.Name] {
+			seen[s.Name] = true
+			names = append(names, s.Name)
+		}
+		if s.Name == name {
+			matches = append(matches, s)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		if !hasScene {
+			return spans.Span{}, fmt.Errorf("scene %q not found: recording has no scenes", name)
+		}
+		if len(names) == 0 {
+			return spans.Span{}, fmt.Errorf("scene %q not found: recording has no named scenes", name)
+		}
+		return spans.Span{}, fmt.Errorf("scene %q not found (available scenes: %s)", name, strings.Join(names, ", "))
+	case 1:
+		s := matches[0]
+		if s.End <= s.Start {
+			return spans.Span{}, fmt.Errorf("scene %q is empty (%v to %v)", name, s.Start, s.End)
+		}
+		return s, nil
+	default:
+		return spans.Span{}, fmt.Errorf("scene %q matches %d scenes; scene name must be unique", name, len(matches))
+	}
+}
+
+// restrictToScene wraps segments with Skip ranges for [0, start) and
+// [end, suffixEnd) so output stays within [start, end). It runs after
+// trimTrailingHidden so a trailing hidden span inside the scene keeps its
+// Hold and dropped tail boundaries intact.
+func restrictToScene(segments []timeline.Segment, boundaries []time.Duration, start, end time.Duration, tail *Tail) ([]timeline.Segment, []time.Duration) {
+	if start > 0 {
+		if len(segments) > 0 && isPlainSkip(segments[0]) && segments[0].From == start {
+			segments[0].From = 0
+			boundaries = slices.DeleteFunc(boundaries, func(b time.Duration) bool { return b == start })
+		} else {
+			segments = append([]timeline.Segment{{From: 0, To: start, Skip: true}}, segments...)
+			boundaries = append(boundaries, start)
+		}
+	}
+	alreadySkippedPastEnd := len(segments) > 0 && segments[len(segments)-1].Skip && segments[len(segments)-1].To > end
+	if !alreadySkippedPastEnd && end < math.MaxInt64 {
+		suffixEnd := time.Duration(math.MaxInt64)
+		if tail != nil {
+			last := tail.LastEvent
+			if last < math.MaxInt64 {
+				last++
+			}
+			suffixEnd = max(last, end+1)
+		}
+		if n := len(segments); n > 0 && isPlainSkip(segments[n-1]) && segments[n-1].To == end {
+			segments[n-1].To = suffixEnd
+			boundaries = slices.DeleteFunc(boundaries, func(b time.Duration) bool { return b == end })
+		} else {
+			segments = append(segments, timeline.Segment{From: end, To: suffixEnd, Skip: true})
+			boundaries = append(boundaries, end)
+		}
+	}
+	return segments, sortedUnique(boundaries)
+}
+
+func isPlainSkip(s timeline.Segment) bool {
+	return s.Skip && s.Speed == 0 && s.IdleLimit == 0 && s.Hold == 0
 }
 
 // trimTrailingHidden extends the last Skip segment past tail.LastEvent (which

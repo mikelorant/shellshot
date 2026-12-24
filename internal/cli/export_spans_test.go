@@ -275,13 +275,9 @@ func TestExportOpenSpanEndsAtLastEvent(t *testing.T) {
 
 func TestExportSpanFlagsAreAccepted(t *testing.T) {
 	t.Parallel()
-	in := hiddenRecording(t)
-	for _, flag := range []string{"--no-hints", "--show-hidden"} {
-		exportSpans(t, in, flag)
-	}
-	code, stderr := runExportCmd(t, in, "--scene", "x")
-	if code == 0 || !strings.Contains(stderr, "unknown flag: --scene") {
-		t.Errorf("--scene: exit %d, stderr %q, want an unknown-flag error", code, stderr)
+	in := sceneHintRecording(t, event.SpanHints{}, true)
+	for _, args := range [][]string{{"--no-hints"}, {"--show-hidden"}, {"--scene", "main"}} {
+		exportSpans(t, in, args...)
 	}
 }
 
@@ -382,5 +378,108 @@ func TestExportTrailingHiddenDoesNotLeakFinalFrame(t *testing.T) {
 	}
 	if samePixels(compose(t, cut, 1), compose(t, shown, 2)) {
 		t.Error("final frame of cut export leaked the post-hidden screen")
+	}
+}
+
+// multiSceneRecording has three scenes; "demo" runs at 2x with a hidden span
+// inside it printing "SECRET" and erasing it, plus an event right at demo's End.
+//
+//	t=100 "a"
+//	t=200 scene "intro" begin  300 "b"  500 scene "intro" end
+//	t=600 scene "demo" begin (2x)  700 "c"
+//	t=800 hidden begin  900 "SECRET"  1000 erase  1100 hidden end
+//	t=1200 "d"  1400 scene "demo" end
+//	t=1400 "E"  1600 scene "outro" begin  1700 "f"  1800 scene "outro" end  exit
+func multiSceneRecording(t *testing.T) string {
+	t.Helper()
+	return spanRecording(t, func(w *bin.Writer) {
+		out(t, w, 100, "a")
+		span(t, w, 200, spanBegin(1, event.SpanScene, 0, "intro", event.SpanHints{}))
+		out(t, w, 300, "b")
+		span(t, w, 500, spanEnd(1))
+		span(t, w, 600, spanBegin(2, event.SpanScene, 0, "demo", event.SpanHints{Speed: 2000}))
+		out(t, w, 700, "c")
+		span(t, w, 800, spanBegin(3, event.SpanHidden, 2, "", event.SpanHints{}))
+		out(t, w, 900, "SECRET")
+		out(t, w, 1000, "\x1b[6D\x1b[K")
+		span(t, w, 1100, spanEnd(3))
+		out(t, w, 1200, "d")
+		span(t, w, 1400, spanEnd(2))
+		out(t, w, 1400, "E")
+		span(t, w, 1600, spanBegin(4, event.SpanScene, 0, "outro", event.SpanHints{}))
+		out(t, w, 1700, "f")
+		span(t, w, 1800, spanEnd(4))
+		must(t, w.Exit(ms(1800), 0))
+	})
+}
+
+func TestExportSceneRendersOnlySelectedScene(t *testing.T) {
+	t.Parallel()
+	in := multiSceneRecording(t)
+
+	// Scene "demo" is [600, 1400) at 2x with hidden [800, 1100):
+	//   600 "ab" (100/2 = 50ms)
+	//   700 "abc" (100/2 = 50ms, then 800..1100 cut, then 1100..1200 = 100/2 = 50ms -> 100ms)
+	//   1200 "abcd" (200/2 = 100ms + 2000ms hold -> 2100ms)
+	// Event "E" at exact t=1400 and scene "outro" must not leak.
+	a, _ := exportSpans(t, in, "--scene", "demo")
+	checkDelays(t, a, 50, 100, 2100)
+
+	// --show-hidden reveals the hidden frames inside "demo" while staying in [600, 1400):
+	//   600 "ab" (50ms), 700 "abc" (100ms), 900 "abcSECRET" (50ms), 1000 "abc" (100ms), 1200 "abcd" (2100ms).
+	shown, _ := exportSpans(t, in, "--scene", "demo", "--show-hidden")
+	checkDelays(t, shown, 50, 100, 50, 100, 2100)
+
+	// --no-hints drops the 2x speed hint inside "demo" while keeping hidden cut and scene bounds:
+	//   600 "ab" (100ms), 700 "abc" (100+100 = 200ms), 1200 "abcd" (200+2000 = 2200ms).
+	noHints, _ := exportSpans(t, in, "--scene", "demo", "--no-hints")
+	checkDelays(t, noHints, 100, 200, 2200)
+
+	// --no-hints --show-hidden --scene still restricts to "demo" (planSpans must not short-circuit).
+	both, _ := exportSpans(t, in, "--scene", "demo", "--no-hints", "--show-hidden")
+	checkDelays(t, both, 100, 200, 100, 200, 2200)
+
+	// --speed 4 overrides the 2x hint inside "demo":
+	//   600 "ab" (25ms), 700 "abc" (50ms), 1200 "abcd" (50+2000 = 2050ms).
+	fast, _ := exportSpans(t, in, "--scene", "demo", "--speed", "4")
+	checkDelays(t, fast, 25, 50, 2050)
+
+	// First frame of "demo" matches the screen at t=600 ("ab"), and final frame
+	// matches "abcd" (not "abcdE" at exact t=1400 or "abcdEf" after it).
+	full, _ := exportSpans(t, in, "--no-hints", "--show-hidden")
+	if !samePixels(compose(t, a, 0), compose(t, full, 2)) {
+		t.Error("first frame of --scene demo does not match screen at scene start")
+	}
+	if !samePixels(compose(t, a, 2), compose(t, full, 6)) {
+		t.Error("final frame of --scene demo does not match screen at scene end")
+	}
+	if samePixels(compose(t, a, 2), compose(t, full, 7)) {
+		t.Error("final frame of --scene demo leaked the event at scene end")
+	}
+	if samePixels(compose(t, a, 2), compose(t, full, 8)) {
+		t.Error("final frame of --scene demo leaked post-scene output")
+	}
+}
+
+func TestExportSceneErrors(t *testing.T) {
+	t.Parallel()
+	in := multiSceneRecording(t)
+	code, stderr := runExportCmd(t, in, "-o", filepath.Join(t.TempDir(), "out.png"), "--scene", "missing")
+	if code == 0 || !strings.Contains(stderr, "intro, demo, outro") {
+		t.Errorf("missing scene: exit %d, stderr %q, want error listing available scenes", code, stderr)
+	}
+
+	dup := spanRecording(t, func(w *bin.Writer) {
+		span(t, w, 100, spanBegin(1, event.SpanScene, 0, "dup", event.SpanHints{}))
+		out(t, w, 200, "a")
+		span(t, w, 300, spanEnd(1))
+		span(t, w, 400, spanBegin(2, event.SpanScene, 0, "dup", event.SpanHints{}))
+		out(t, w, 500, "b")
+		span(t, w, 600, spanEnd(2))
+		must(t, w.Exit(ms(600), 0))
+	})
+	code, stderr = runExportCmd(t, dup, "-o", filepath.Join(t.TempDir(), "out.png"), "--scene", "dup")
+	if code == 0 || !strings.Contains(stderr, "2 scenes") {
+		t.Errorf("duplicate scene: exit %d, stderr %q, want duplicate-scene error", code, stderr)
 	}
 }

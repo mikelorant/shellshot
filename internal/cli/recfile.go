@@ -176,10 +176,12 @@ func openFrames(path string, fps int, boundaries []time.Duration) (*frames.Itera
 	return it, src, func() error { return errors.Join(it.Close(), f.Close()) }, nil
 }
 
-// addSpanFlags registers --no-hints and --show-hidden on cmd, binding them to
-// o. verb is what the command does with a hidden span ("render" or "play").
+// addSpanFlags registers --scene, --no-hints and --show-hidden on cmd,
+// binding them to o. verb is what the command does with the recording
+// ("render" or "play").
 func addSpanFlags(cmd *cobra.Command, o *spanplan.Options, verb string) {
 	fl := cmd.Flags()
+	fl.StringVar(&o.Scene, "scene", "", verb+" only the named scene")
 	fl.BoolVar(&o.IgnoreHints, "no-hints", false, "ignore the speed, idle and hold hints stored in the recording's scenes (hidden spans are still cut)")
 	fl.BoolVar(&o.ShowHidden, "show-hidden", false, verb+" hidden spans like the rest of the recording instead of cutting them")
 }
@@ -198,7 +200,7 @@ func setSpanFlagOverrides(cmd *cobra.Command, o *spanplan.Options) {
 // hidden spans are in play, and it returns the zero plan for a recording
 // without spans. A malformed span ends the list early and is noted on stderr.
 func planSpans(cmd *cobra.Command, input string, o spanplan.Options) (spanplan.Plan, error) {
-	if o.IgnoreHints && o.ShowHidden {
+	if o.IgnoreHints && o.ShowHidden && o.Scene == "" {
 		return spanplan.Plan{}, nil
 	}
 	found, tail, err := scanSpans(input)

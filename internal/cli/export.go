@@ -49,7 +49,7 @@ type exportFlags struct {
 	// fallbackFonts are --fallback-font files, in the order given.
 	fallbackFonts []string
 	systemFonts   bool
-	// spans holds --no-hints, --show-hidden and which of --speed,
+	// spans holds --scene, --no-hints, --show-hidden and which of --speed,
 	// --idle-limit and --hold were given (see setSpanFlagOverrides).
 	spans spanplan.Options
 	// emojiSet is the --emoji-set value ("apple" or "noto") and emojiFont
