@@ -1,0 +1,426 @@
+package edit
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mikelorant/shellshot/internal/recording/bin"
+	"github.com/mikelorant/shellshot/internal/recording/bin/event"
+	"github.com/mikelorant/shellshot/internal/recording/bin/head"
+	"github.com/mikelorant/shellshot/internal/snapshot"
+)
+
+func mustWriteEditorFixture(t *testing.T) string {
+	t.Helper()
+	return writeTestRecording(t, "demo.shot",
+		head.Head{Cols: 40, Rows: 10},
+		bin.WriterOptions{CoalesceTicks: 0},
+		0o600,
+		func(w *bin.Writer) {
+			_ = w.Span(0, event.Span{Op: event.SpanBegin, ID: 1, Type: event.SpanScene, Name: "setup"})
+			_ = w.WriteEvent(0, event.KindOut, []byte("hello world\r\n"))
+			_ = w.WriteEvent(2*time.Second, event.KindOut, []byte("step 1\r\n"))
+			_ = w.Span(4*time.Second, event.Span{Op: event.SpanEnd, ID: 1})
+			_ = w.Span(4*time.Second, event.Span{Op: event.SpanBegin, ID: 2, Type: event.SpanScene, Name: "run"})
+			_ = w.WriteEvent(6*time.Second, event.KindOut, []byte("secret token\r\n"))
+			_ = w.Span(10*time.Second, event.Span{Op: event.SpanEnd, ID: 2})
+			_ = w.WriteEvent(10*time.Second, event.KindExit, []byte{0})
+		},
+	)
+}
+
+func newTestEditor(t *testing.T, opts Options) (*Editor, *Index) {
+	t.Helper()
+	if opts.SrcPath == "" {
+		opts.SrcPath = mustWriteEditorFixture(t)
+	}
+	if opts.FPS <= 0 {
+		opts.FPS = 10
+	}
+	idx, err := LoadIndex(opts.SrcPath, opts.FPS)
+	if err != nil {
+		t.Fatalf("LoadIndex: %v", err)
+	}
+	ed := NewEditor(idx, opts)
+	ed.Resize(120, 36, CellPixels{W: 9, H: 18})
+	_ = ed.Render()
+	return ed, idx
+}
+
+func findHit(t *testing.T, ed *Editor, match func(HitRegion) bool) HitRegion {
+	t.Helper()
+	for _, r := range ed.hitRegions {
+		if match(r) {
+			return r
+		}
+	}
+	t.Fatalf("hit region not found among %d regions", len(ed.hitRegions))
+	return HitRegion{}
+}
+
+func TestEditorPlaybackNavigationAndOptions(t *testing.T) {
+	t.Parallel()
+	ed, _ := newTestEditor(t, Options{FPS: 10})
+
+	// Space toggles playback.
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ' '})
+	if !ed.Playing() {
+		t.Fatal("expected Playing after Space")
+	}
+	ed.Tick(500 * time.Millisecond)
+	if ed.Playhead() != 500*time.Millisecond {
+		t.Fatalf("Playhead after tick = %v, want 500ms", ed.Playhead())
+	}
+
+	// Step forward/back pauses playback and moves 1/fps (100ms).
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '.'})
+	if ed.Playing() || ed.Playhead() != 600*time.Millisecond {
+		t.Fatalf("after '.': playing=%v playhead=%v, want false/600ms", ed.Playing(), ed.Playhead())
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ','})
+	if ed.Playhead() != 500*time.Millisecond {
+		t.Fatalf("after ',': playhead=%v, want 500ms", ed.Playhead())
+	}
+
+	// Scrub Left/Right (+/-250ms, Shift +/-1s).
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRight})
+	if ed.Playhead() != 750*time.Millisecond {
+		t.Fatalf("after Right: playhead=%v, want 750ms", ed.Playhead())
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRight, Shift: true})
+	if ed.Playhead() != 1750*time.Millisecond {
+		t.Fatalf("after Shift+Right: playhead=%v, want 1.75s", ed.Playhead())
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyLeft})
+	if ed.Playhead() != 1500*time.Millisecond {
+		t.Fatalf("after Left: playhead=%v, want 1.5s", ed.Playhead())
+	}
+
+	// Boundary jumps n/p.
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'n'})
+	if ed.Playhead() != 4*time.Second {
+		t.Fatalf("after 'n': playhead=%v, want 4s", ed.Playhead())
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'p'})
+	if ed.Playhead() != 0 {
+		t.Fatalf("after 'p': playhead=%v, want 0", ed.Playhead())
+	}
+
+	// Speed cycle, loop, show-hidden.
+	for _, want := range []float64{2.0, 4.0, 0.5, 1.0} {
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 's'})
+		if ed.Speed() != want {
+			t.Fatalf("speed = %v, want %v", ed.Speed(), want)
+		}
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'o'})
+	if !ed.Loop() {
+		t.Fatal("expected loop enabled")
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'v'})
+	if !ed.ShowHidden() {
+		t.Fatal("expected showHidden enabled")
+	}
+
+	// Loop wraps back to Trim.In when playback reaches Trim.Out.
+	ed.setPlayhead(9950*time.Millisecond, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ' '})
+	ed.Tick(100 * time.Millisecond)
+	if !ed.Playing() || ed.Playhead() != 0 {
+		t.Fatalf("loop wrap: playing=%v playhead=%v, want true/0", ed.Playing(), ed.Playhead())
+	}
+}
+
+func TestEditorTrimUndoRedoAndDirty(t *testing.T) {
+	t.Parallel()
+	ed, _ := newTestEditor(t, Options{FPS: 10})
+
+	// Move to 2s and set Trim In with '['.
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRight, Shift: true})
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRight, Shift: true})
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '['})
+	if ed.Doc().Trim.In != 2*time.Second || !ed.Dirty() {
+		t.Fatalf("Trim.In=%v dirty=%v, want 2s/true", ed.Doc().Trim.In, ed.Dirty())
+	}
+
+	// Move to 8s and set Trim Out with ']'.
+	ed.setPlayhead(8*time.Second, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ']'})
+	if ed.Doc().Trim.Out != 8*time.Second {
+		t.Fatalf("Trim.Out=%v, want 8s", ed.Doc().Trim.Out)
+	}
+
+	// Home/End jump to Trim In / Trim Out.
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyHome})
+	if ed.Playhead() != 2*time.Second {
+		t.Fatalf("Home playhead=%v, want 2s", ed.Playhead())
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyEnd})
+	if ed.Playhead() != 8*time.Second {
+		t.Fatalf("End playhead=%v, want 8s", ed.Playhead())
+	}
+
+	// Clear Trim In/Out with '{' / '}'.
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '{'})
+	if ed.Doc().Trim.In != 0 {
+		t.Fatalf("after '{': Trim.In=%v, want 0", ed.Doc().Trim.In)
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '}'})
+	if ed.Doc().Trim.Out != 0 {
+		t.Fatalf("after '}': Trim.Out=%v, want 0", ed.Doc().Trim.Out)
+	}
+
+	// Undo all 4 edits -> document returns clean.
+	for range 4 {
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyCtrlZ})
+	}
+	if ed.Dirty() {
+		t.Fatalf("expected clean doc after undoing all edits, rev=%d saved=%d", ed.Doc().Rev, ed.Doc().SavedRev)
+	}
+
+	// Redo re-applies Trim.In=2s and marks dirty.
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyCtrlY})
+	if ed.Doc().Trim.In != 2*time.Second || !ed.Dirty() {
+		t.Fatalf("after redo: Trim.In=%v dirty=%v, want 2s/true", ed.Doc().Trim.In, ed.Dirty())
+	}
+}
+
+func TestEditorHideUnhideSplitAndRename(t *testing.T) {
+	t.Parallel()
+	ed, _ := newTestEditor(t, Options{FPS: 10})
+
+	// Mark selection [1s, 3s] and hide it.
+	ed.setPlayhead(1*time.Second, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'm'})
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRight, Shift: true})
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRight, Shift: true})
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'h'})
+
+	var hiddenIdx = -1
+	for i, s := range ed.Doc().Spans {
+		if s.Type == event.SpanHidden {
+			hiddenIdx = i
+			if s.Start != 1*time.Second || s.End != 3*time.Second {
+				t.Fatalf("hidden span range = [%v, %v], want [1s, 3s]", s.Start, s.End)
+			}
+		}
+	}
+	if hiddenIdx == -1 {
+		t.Fatal("expected hidden span to be created")
+	}
+
+	// Select hidden span and unhide via 'u'.
+	ed.selectSpan(hiddenIdx, true)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'u'})
+	for _, s := range ed.Doc().Spans {
+		if s.Type == event.SpanHidden {
+			t.Fatalf("expected hidden span removed, still found %+v", s)
+		}
+	}
+
+	// Split scene "setup" [0, 4s] at 2s.
+	ed.setPlayhead(2*time.Second, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'x'})
+	if len(ed.Doc().Spans) != 3 {
+		t.Fatalf("after split: len(Spans)=%d, want 3", len(ed.Doc().Spans))
+	}
+
+	// Inline rename first span.
+	ed.selectSpan(0, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'r'})
+	for range 10 {
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyBackspace})
+	}
+	for _, ch := range "intro" {
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ch})
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyEnter})
+	if ed.Doc().Spans[0].Name != "intro" {
+		t.Fatalf("renamed span = %q, want %q", ed.Doc().Spans[0].Name, "intro")
+	}
+}
+
+func TestEditorMouseDragSelectButtonsAndWheelZoom(t *testing.T) {
+	t.Parallel()
+	ed, _ := newTestEditor(t, Options{FPS: 10})
+
+	track := ed.Layout().Track
+	if track.Empty() {
+		t.Fatal("expected non-empty track")
+	}
+
+	// Move playhead away from Trim.In (playhead has higher hit priority when overlapping).
+	ed.setPlayhead(5*time.Second, false)
+	_ = ed.Render()
+
+	// Drag Trim In handle across several cells -> single coalesced undo entry.
+	inHit := findHit(t, ed, func(r HitRegion) bool { return r.Kind == HitTrimIn })
+	ed.HandleMouse(MouseEvent{X: inHit.Rect.X, Y: inHit.Rect.Y, Button: MouseButtonLeft, Action: MousePress})
+	ed.HandleMouse(MouseEvent{X: track.X + track.W/6, Y: track.Y, Button: MouseButtonLeft, Action: MouseDrag})
+	ed.HandleMouse(MouseEvent{X: track.X + track.W/4, Y: track.Y, Button: MouseButtonLeft, Action: MouseDrag})
+	ed.HandleMouse(MouseEvent{X: track.X + track.W/4, Y: track.Y, Button: MouseButtonLeft, Action: MouseRelease})
+	if ed.Doc().Trim.In <= 0 {
+		t.Fatalf("expected Trim.In > 0 after handle drag, got %v", ed.Doc().Trim.In)
+	}
+	if ed.History().UndoLen() != 1 {
+		t.Fatalf("UndoLen = %d, want 1 coalesced entry", ed.History().UndoLen())
+	}
+
+	// Re-render to refresh hit regions, then drag on track body to create selection.
+	_ = ed.Render()
+	startX := track.X + track.W/2
+	endX := track.X + (track.W*3)/4
+	ed.HandleMouse(MouseEvent{X: startX, Y: track.Y, Button: MouseButtonLeft, Action: MousePress})
+	ed.HandleMouse(MouseEvent{X: endX, Y: track.Y, Button: MouseButtonLeft, Action: MouseDrag})
+	ed.HandleMouse(MouseEvent{X: endX, Y: track.Y, Button: MouseButtonLeft, Action: MouseRelease})
+	if !ed.Selection().HasSel {
+		t.Fatal("expected selection active after track drag")
+	}
+
+	// Click [H] Hide sel button.
+	_ = ed.Render()
+	hideBtn := findHit(t, ed, func(r HitRegion) bool { return r.Kind == HitButton && r.Button == BtnHideSel })
+	ed.HandleMouse(MouseEvent{X: hideBtn.Rect.X, Y: hideBtn.Rect.Y, Button: MouseButtonLeft, Action: MousePress})
+	if ed.Selection().HasSel {
+		t.Fatal("expected selection cleared after clicking Hide sel")
+	}
+
+	// Click Play button.
+	playBtn := findHit(t, ed, func(r HitRegion) bool { return r.Kind == HitButton && r.Button == BtnPlay })
+	ed.HandleMouse(MouseEvent{X: playBtn.Rect.X, Y: playBtn.Rect.Y, Button: MouseButtonLeft, Action: MousePress})
+	if !ed.Playing() {
+		t.Fatal("expected Playing after clicking Play button")
+	}
+
+	// Mouse wheel over timeline zooms in/out.
+	ed.HandleMouse(MouseEvent{X: track.X + track.W/2, Y: track.Y, Button: MouseButtonWheelUp, Action: MouseWheelUp})
+	if ed.Zoom() <= 1.0 {
+		t.Fatalf("expected Zoom > 1 after wheel up, got %v", ed.Zoom())
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '0'})
+	if ed.Zoom() != 1.0 {
+		t.Fatalf("expected Zoom reset to 1, got %v", ed.Zoom())
+	}
+}
+
+func TestEditorQuitPromptHelpResizeAndSaveRoundTrip(t *testing.T) {
+	t.Parallel()
+	src := mustWriteEditorFixture(t)
+	out := filepath.Join(t.TempDir(), "edited.shot")
+	ed, _ := newTestEditor(t, Options{SrcPath: src, OutPath: out, FPS: 10})
+
+	// Help modal toggles open/closed and hides/restores Kitty placement.
+	ed.SetGraphicsMode(GraphicsKitty, false)
+	img := image.NewRGBA(image.Rect(0, 0, 20, 20))
+	ed.lastSeq = 1
+	ed.HandleRenderResult(RenderResult{Seq: 1, At: 0, Img: img})
+	firstFrame := ed.Render()
+	if !strings.Contains(firstFrame, "\x1b_G") {
+		t.Fatal("expected Kitty APC frame output in Kitty mode")
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '?'})
+	if !ed.HelpOpen() {
+		t.Fatal("expected help modal open")
+	}
+	helpFrame := ed.Render()
+	if !strings.Contains(helpFrame, "a=d") {
+		t.Fatal("expected active Kitty placement to hide when help modal opens")
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyEsc})
+	if ed.HelpOpen() {
+		t.Fatal("expected help modal closed after Esc")
+	}
+
+	// Compact resize & too-small resize.
+	ed.Resize(80, 24, CellPixels{W: 9, H: 18})
+	if ed.Layout().Mode != LayoutCompact {
+		t.Fatalf("expected LayoutCompact at 80x24, got %v", ed.Layout().Mode)
+	}
+	ed.Resize(40, 12, CellPixels{W: 9, H: 18})
+	if ed.Layout().Mode != LayoutTooSmall {
+		t.Fatalf("expected LayoutTooSmall at 40x12, got %v", ed.Layout().Mode)
+	}
+	if !strings.Contains(ed.Render(), "too small") {
+		t.Fatal("expected too-small warning")
+	}
+	ed.Resize(120, 36, CellPixels{W: 9, H: 18})
+
+	// Edit -> dirty quit prompt cancel -> quit save & round-trip load.
+	ed.setPlayhead(1*time.Second, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '['})
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'q'})
+	if !ed.QuitPromptOpen() || ed.QuitRequested() {
+		t.Fatal("expected dirty quit prompt instead of immediate quit")
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'c'})
+	if ed.QuitPromptOpen() || ed.QuitRequested() {
+		t.Fatal("expected quit prompt cancelled by 'c'")
+	}
+
+	// Save & quit via 's'.
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'q'})
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 's'})
+	if !ed.QuitRequested() || ed.Dirty() {
+		t.Fatalf("after save&quit: quit=%v dirty=%v, want true/false", ed.QuitRequested(), ed.Dirty())
+	}
+
+	reopened, err := LoadIndex(out, 10)
+	if err != nil {
+		t.Fatalf("LoadIndex(out): %v", err)
+	}
+	if reopened.Doc.Trim.In != 1*time.Second {
+		t.Fatalf("reopened Trim.In = %v, want 1s", reopened.Doc.Trim.In)
+	}
+}
+
+func TestEditorRunTerminalLifecycle(t *testing.T) {
+	t.Parallel()
+	src := mustWriteEditorFixture(t)
+	var out bytes.Buffer
+	in := strings.NewReader("q")
+
+	err := Run(context.Background(), in, &out, func() (int, int, CellPixels, error) {
+		return 100, 30, CellPixels{W: 9, H: 18}, nil
+	}, Options{
+		SrcPath:  src,
+		Graphics: GraphicsText,
+		FPS:      10,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got := out.String()
+	for _, seq := range []string{enterAltScreen, hideCursor, enableMouse, disableMouse, showCursor, leaveAltScreen} {
+		if !strings.Contains(got, seq) {
+			t.Errorf("Run output missing terminal lifecycle sequence %q", seq)
+		}
+	}
+}
+
+func TestEditorRenderWorkerIntegration(t *testing.T) {
+	t.Parallel()
+	src := mustWriteEditorFixture(t)
+	ed, _ := newTestEditor(t, Options{SrcPath: src, Graphics: GraphicsKitty, FPS: 10})
+
+	worker := NewRenderWorker(func(_ context.Context, _ snapshot.Snapshot) (*image.RGBA, error) {
+		return image.NewRGBA(image.Rect(0, 0, 16, 16)), nil
+	})
+	defer worker.Close()
+
+	ed.SetRenderWorker(worker)
+	select {
+	case res := <-worker.Results():
+		ed.HandleRenderResult(res)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for fake render worker result")
+	}
+	frame := ed.Render()
+	if !strings.Contains(frame, "\x1b_G") {
+		t.Fatal("expected Kitty APC sequence after worker result")
+	}
+}

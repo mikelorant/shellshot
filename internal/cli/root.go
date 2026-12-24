@@ -47,6 +47,7 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.AddCommand(
+		newEditCmd(),
 		newExportCmd(),
 		newInfoCmd(),
 		newRecordCmd(),
