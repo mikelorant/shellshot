@@ -238,9 +238,11 @@ Flags:
 ### edit
 
 Interactive terminal editor for `.shot` recordings. Trim In/Out bounds non-destructively,
-hide/unhide/split/rename spans, inspect the output activity graph and `KindMark` (`◆`) ruler
-markers, and preview frames with Kitty graphics (automatic ANSI text fallback, or opt in to
-`--graphics halfblock`).
+hide/unhide/split/rename spans, add or delete named scenes, inspect the output activity graph and
+`KindMark` (`◆`) ruler markers, and preview frames with Kitty graphics (automatic ANSI text
+fallback, or opt in to `--graphics halfblock`). In standard layout, side panels show `Details`
+(source size, recorded date, file size, kept duration, counts) and `Settings` (speed, loop, show
+hidden).
 
 ```sh
 shellshot edit demo.shot
@@ -252,19 +254,29 @@ Essential controls:
 | Key | Action |
 |---|---|
 | `Space` | Play / pause |
+| `,` / `.` | Step 1 frame |
+| `←` / `→` (`Shift+←` / `Shift+→`) | Scrub 250ms (1s) |
+| `Home` / `End` (`Shift+Home` / `Shift+End`) | Jump to trim bounds (absolute start / end) |
+| `p` / `n` | Jump to previous / next boundary |
+| `+` / `-` / `0` | Zoom timeline (`<` / `>` pan) |
+| `m` | Toggle selection mark at playhead (scrub to extend) |
+| `Shift+Click` | Select from playhead to clicked position (`Drag ruler / ▼` scrubs, `Drag track` selects) |
 | `[` / `]` | Set trim In / Out at playhead |
 | `{` / `}` | Clear trim In / Out |
 | `h` / `u` | Hide / unhide active span |
 | `x` | Split span at playhead |
 | `r` | Rename selected span |
+| `a` | Add named scene from active selection |
+| `d` / `Delete` | Delete selected scene |
 | `Ctrl+S` | Save atomically |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
 | Double-click preview | Open recording info overlay |
 | `?` | Toggle keyboard shortcuts help |
 
 Trim In/Out is stored in dedicated `shellshot.trim_in_ns` / `shellshot.trim_out_ns` metadata
-(separate from hidden spans, and honoured by `info`, `replay`, and `export`). Non-`SPAN` events,
-unrelated metadata, theme chunks, and preset zstd `DICT` chunks are preserved on save.
+(separate from hidden spans, and honoured by `info`, `replay`, and `export`). Touching hidden
+spans sharing the same parent merge on load (while `x` split halves remain distinct). Non-`SPAN`
+events, unrelated metadata, theme chunks, and preset zstd `DICT` chunks are preserved on save.
 
 ```text
 Open a .shot recording in the interactive terminal editor. Edits are
