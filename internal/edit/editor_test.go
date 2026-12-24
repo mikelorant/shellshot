@@ -528,7 +528,7 @@ func TestEditorAutoFallbackFromColorterm(t *testing.T) {
 		}
 	})
 
-	t.Run("truecolor falls back to halfblock", func(t *testing.T) {
+	t.Run("truecolor also falls back to text", func(t *testing.T) {
 		t.Setenv("COLORTERM", "truecolor")
 		var out bytes.Buffer
 		err := Run(context.Background(), strings.NewReader("q"), &out, func() (int, int, CellPixels, error) {
@@ -539,10 +539,13 @@ func TestEditorAutoFallbackFromColorterm(t *testing.T) {
 		}
 		got := out.String()
 		if strings.Contains(got, "\x1b_G") {
-			t.Fatal("auto halfblock fallback emitted Kitty APC sequence")
+			t.Fatal("auto text fallback emitted Kitty APC sequence")
 		}
-		if !strings.Contains(got, "halfblock") && !strings.Contains(got, "TEXT PREVIEW") {
-			t.Fatal("expected auto fallback with COLORTERM=truecolor to select halfblock (or text on raster init failure)")
+		if strings.Contains(got, "halfblock") {
+			t.Fatal("expected auto fallback with COLORTERM=truecolor not to select halfblock")
+		}
+		if !strings.Contains(got, "TEXT PREVIEW") {
+			t.Fatal("expected auto fallback with COLORTERM=truecolor to use text mode")
 		}
 	})
 }

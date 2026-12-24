@@ -446,9 +446,9 @@ func TestResolveAutoFallback(t *testing.T) {
 	}{
 		{"", GraphicsText},
 		{"256color", GraphicsText},
-		{"truecolor", GraphicsHalfBlock},
-		{"TRUECOLOR", GraphicsHalfBlock},
-		{" 24bit ", GraphicsHalfBlock},
+		{"truecolor", GraphicsText},
+		{"TRUECOLOR", GraphicsText},
+		{" 24bit ", GraphicsText},
 	}
 	for _, tc := range tests {
 		getenv := func(k string) string {

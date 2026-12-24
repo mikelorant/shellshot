@@ -32,7 +32,7 @@ type GraphicsMode uint8
 
 const (
 	// GraphicsAuto probes the terminal for Kitty graphics and falls back to
-	// half-block on truecolor terminals or ANSI text otherwise.
+	// ANSI text when Kitty graphics are unavailable.
 	GraphicsAuto GraphicsMode = iota
 	// GraphicsKitty forces Kitty graphics protocol output.
 	GraphicsKitty
@@ -265,19 +265,11 @@ func EnvHintsKitty(getenv func(string) string) (likelyKitty bool, inTmux bool) {
 	return likelyKitty, inTmux
 }
 
-// resolveAutoFallback picks the non-Kitty fallback mode for GraphicsAuto based
-// on COLORTERM: truecolor/24bit terminals get GraphicsHalfBlock, others get
-// GraphicsText.
+// resolveAutoFallback picks the non-Kitty fallback mode for GraphicsAuto.
+// Half-block mode remains available only when explicitly requested via
+// --graphics halfblock, so auto mode always falls back to GraphicsText.
 func resolveAutoFallback(getenv func(string) string) GraphicsMode {
-	if getenv == nil {
-		return GraphicsText
-	}
-	switch strings.ToLower(strings.TrimSpace(getenv("COLORTERM"))) {
-	case "truecolor", "24bit":
-		return GraphicsHalfBlock
-	default:
-		return GraphicsText
-	}
+	return GraphicsText
 }
 
 // ProbeSequence returns the 1x1 Kitty graphics query followed by a DA1 sentinel.
