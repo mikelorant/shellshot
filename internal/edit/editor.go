@@ -572,15 +572,11 @@ func (e *Editor) handleRenamePromptKey(ev InputEvent) {
 		if p.Create {
 			name := strings.TrimSpace(p.Input)
 			before := e.doc.Snapshot()
-			beforeRev := e.doc.Rev
 			created, err := e.doc.AddScene(p.Start, p.End, name)
 			if err != nil {
 				e.statusToast = fmt.Sprintf("Add scene failed: %v", err)
 				return
 			}
-			// Let History.Commit own the revision bump so Undo restores BeforeRev
-			// (including clean Dirty() state when undoing back to SavedRev).
-			e.doc.Rev = beforeRev
 			e.markActive = false
 			e.sel = Selection{}
 			for i, s := range e.doc.Spans {
@@ -1274,7 +1270,7 @@ func (e *Editor) Save() error {
 	if err := Save(e.opts.SrcPath, dst, e.doc); err != nil {
 		return err
 	}
-	if e.idx != nil && filepath.Clean(dst) == filepath.Clean(e.opts.SrcPath) {
+	if e.idx != nil && sameFile(dst, e.opts.SrcPath) {
 		if fi, err := os.Stat(dst); err == nil {
 			e.idx.FileSize = fi.Size()
 		}

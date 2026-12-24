@@ -617,8 +617,8 @@ func TestAddScene(t *testing.T) {
 		if got.Type != event.SpanScene || got.Name != "demo" || got.Start != 3*time.Second || got.End != 9*time.Second || got.ID == 0 {
 			t.Fatalf("AddScene returned unexpected span: %+v", got)
 		}
-		if d.Rev != 1 || !d.Dirty() {
-			t.Fatalf("expected Rev=1 and Dirty()=true after AddScene, got Rev=%d Dirty=%v", d.Rev, d.Dirty())
+		if d.Rev != 0 || d.Dirty() {
+			t.Fatalf("expected Rev=0 and Dirty()=false after AddScene before Commit, got Rev=%d Dirty=%v", d.Rev, d.Dirty())
 		}
 
 		// Verify all span IDs are unique and positive, and the enclosed hidden span is linked.
@@ -641,6 +641,9 @@ func TestAddScene(t *testing.T) {
 		if !h.Commit(d, "add scene", before) {
 			t.Fatal("expected History.Commit to record AddScene")
 		}
+		if d.Rev != 1 || !d.Dirty() {
+			t.Fatalf("expected Rev=1 and Dirty()=true after Commit, got Rev=%d Dirty=%v", d.Rev, d.Dirty())
+		}
 		after := d.Snapshot()
 		if _, ok := h.Undo(d); !ok {
 			t.Fatal("expected Undo to succeed")
@@ -648,11 +651,17 @@ func TestAddScene(t *testing.T) {
 		if !d.Snapshot().Equal(before) {
 			t.Fatalf("after Undo got %+v, want %+v", d.Snapshot(), before)
 		}
+		if d.Rev != 0 || d.Dirty() {
+			t.Fatalf("expected Rev=0 and Dirty()=false after Undo, got Rev=%d Dirty=%v", d.Rev, d.Dirty())
+		}
 		if _, ok := h.Redo(d); !ok {
 			t.Fatal("expected Redo to succeed")
 		}
 		if !d.Snapshot().Equal(after) {
 			t.Fatalf("after Redo got %+v, want %+v", d.Snapshot(), after)
+		}
+		if d.Rev != 1 || !d.Dirty() {
+			t.Fatalf("expected Rev=1 and Dirty()=true after Redo, got Rev=%d Dirty=%v", d.Rev, d.Dirty())
 		}
 	})
 

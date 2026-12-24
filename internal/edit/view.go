@@ -190,6 +190,9 @@ func RenderChrome(layout Layout, st ViewState) (string, []HitRegion) {
 	if !layout.SettingsPanel.Empty() {
 		renderSettingsPanel(&b, layout, st, &hits)
 	}
+	if layout.DrawerOpen && !layout.SpansPanel.Empty() {
+		excludeHits(&hits, layout.SpansPanel)
+	}
 	if !layout.SpansPanel.Empty() {
 		renderSpansPanel(&b, layout, st, spans, &hits)
 	}
@@ -1759,14 +1762,14 @@ func renderStatus(b *strings.Builder, layout Layout, st ViewState) {
 		b.WriteString(bgWarn + ansiBold + fgYellow + fitPlain(msg, r.W) + ansiReset)
 	case st.RenamePrompt.Active && st.RenamePrompt.Create:
 		fillRow(b, r.X, r.Y, r.W, bgPillBlue)
-		msg := fmt.Sprintf(" New scene: %s█  [Enter] Create  [Esc] Cancel", st.RenamePrompt.Input)
+		msg := formatPromptLine(" New scene: ", st.RenamePrompt.Input, "█  [Enter] Create  [Esc] Cancel", r.W)
 		moveTo(b, r.X, r.Y)
-		b.WriteString(bgPillBlue + ansiBold + fgBright + fitPlain(msg, r.W) + ansiReset)
+		b.WriteString(bgPillBlue + ansiBold + fgBright + msg + ansiReset)
 	case st.RenamePrompt.Active:
 		fillRow(b, r.X, r.Y, r.W, bgPillBlue)
-		msg := fmt.Sprintf(" Rename span: %s█  [Enter] Apply  [Esc] Cancel", st.RenamePrompt.Input)
+		msg := formatPromptLine(" Rename span: ", st.RenamePrompt.Input, "█  [Enter] Apply  [Esc] Cancel", r.W)
 		moveTo(b, r.X, r.Y)
-		b.WriteString(bgPillBlue + ansiBold + fgBright + fitPlain(msg, r.W) + ansiReset)
+		b.WriteString(bgPillBlue + ansiBold + fgBright + msg + ansiReset)
 	case st.StatusToast != "":
 		fillRow(b, r.X, r.Y, r.W, bgBar)
 		moveTo(b, r.X, r.Y)
@@ -2064,6 +2067,78 @@ func clampRect(r Rect, cols, rows int) (Rect, bool) {
 	return Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, true
 }
 
+// excludeHits removes or clips hit regions intersecting block so underlying
+// controls cannot receive clicks inside an open overlay panel.
+func excludeHits(hits *HitMap, block Rect) {
+	if block.Empty() || len(hits.Regions) == 0 {
+		return
+	}
+	out := make([]HitRegion, 0, len(hits.Regions))
+	bx1 := block.X + block.W
+	by1 := block.Y + block.H
+	for _, r := range hits.Regions {
+		if !r.Rect.Intersects(block) {
+			out = append(out, r)
+			continue
+		}
+		rx1 := r.Rect.X + r.Rect.W
+		ry1 := r.Rect.Y + r.Rect.H
+		if r.Rect.Y < block.Y {
+			c := r
+			c.Rect = Rect{X: r.Rect.X, Y: r.Rect.Y, W: r.Rect.W, H: block.Y - r.Rect.Y}
+			out = append(out, c)
+		}
+		if ry1 > by1 {
+			c := r
+			c.Rect = Rect{X: r.Rect.X, Y: by1, W: r.Rect.W, H: ry1 - by1}
+			out = append(out, c)
+		}
+		midY := max(r.Rect.Y, block.Y)
+		midH := min(ry1, by1) - midY
+		if midH > 0 {
+			if r.Rect.X < block.X {
+				c := r
+				c.Rect = Rect{X: r.Rect.X, Y: midY, W: block.X - r.Rect.X, H: midH}
+				out = append(out, c)
+			}
+			if rx1 > bx1 {
+				c := r
+				c.Rect = Rect{X: bx1, Y: midY, W: rx1 - bx1, H: midH}
+				out = append(out, c)
+			}
+		}
+	}
+	hits.Regions = out
+}
+
+func formatPromptLine(prefix, input, suffix string, maxW int) string {
+	full := prefix + input + suffix
+	if maxW <= 0 || ansi.StringWidth(full) <= maxW {
+		return fitPlain(full, maxW)
+	}
+	avail := maxW - ansi.StringWidth(prefix) - ansi.StringWidth(suffix)
+	if avail <= 0 {
+		return fitPlain(full, maxW)
+	}
+	const ell = "…"
+	if avail == 1 {
+		return prefix + ell + suffix
+	}
+	budget := avail - ansi.StringWidth(ell)
+	rs := []rune(input)
+	used := 0
+	start := len(rs)
+	for start > 0 {
+		rw := ansi.StringWidth(string(rs[start-1]))
+		if used+rw > budget {
+			break
+		}
+		used += rw
+		start--
+	}
+	return prefix + ell + string(rs[start:]) + suffix
+}
+
 func fitPlain(s string, maxW int) string {
 	if maxW <= 0 {
 		return ""
@@ -2093,20 +2168,27 @@ func formatFileSize(n int64) string {
 		mb = 1024 * kb
 		gb = 1024 * mb
 	)
-	switch {
-	case n < kb:
+	if n < kb {
 		return fmt.Sprintf("%d B", n)
-	case n < mb:
+	}
+	if n < mb {
 		val := float64(n) / kb
-		if val < 10 {
+		if math.RoundToEven(val*10) < 100 {
 			return fmt.Sprintf("%.1f KB", val)
 		}
-		return fmt.Sprintf("%.0f KB", val)
-	case n < gb:
-		return fmt.Sprintf("%.1f MB", float64(n)/mb)
-	default:
-		return fmt.Sprintf("%.1f GB", float64(n)/gb)
+		if rounded := math.RoundToEven(val); rounded < 1024 {
+			return fmt.Sprintf("%.0f KB", rounded)
+		}
+		return "1.0 MB"
 	}
+	if n < gb {
+		val := float64(n) / mb
+		if math.RoundToEven(val*10) < 10240 {
+			return fmt.Sprintf("%.1f MB", val)
+		}
+		return "1.0 GB"
+	}
+	return fmt.Sprintf("%.1f GB", float64(n)/gb)
 }
 
 func formatSourceSummary(srcCols, srcRows int, dur time.Duration, fileSize int64) string {

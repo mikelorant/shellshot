@@ -193,9 +193,11 @@ func TestRenderChromeCompact80x24(t *testing.T) {
 	}
 	assertPreviewInnerUntouched(t, out, layout.PreviewInner)
 
-	// Open drawer exposes span rows inside the overlay panel.
+	// Open drawer exposes span rows inside the overlay panel and blocks
+	// underlying viewport, transport, and timeline hits inside SpansPanel.
 	drawerLayout := ComputeLayout(80, 24, true)
 	st.DrawerOpen = true
+	st.Playhead = doc.Duration
 	drawerOut, drawerHits := RenderChrome(drawerLayout, st)
 	assertSyncWrapped(t, drawerOut)
 	assertHitsInBounds(t, drawerHits, drawerLayout.Cols, drawerLayout.Rows)
@@ -208,6 +210,33 @@ func TestRenderChromeCompact80x24(t *testing.T) {
 	}
 	if !hasRow {
 		t.Error("expected HitSpanRow when compact drawer is open")
+	}
+	hm := HitMap{Regions: drawerHits}
+	for y := drawerLayout.SpansPanel.Y; y < drawerLayout.SpansPanel.Y+drawerLayout.SpansPanel.H; y++ {
+		for x := drawerLayout.SpansPanel.X; x < drawerLayout.SpansPanel.X+drawerLayout.SpansPanel.W; x++ {
+			hr, ok := hm.HitTest(x, y)
+			if !ok {
+				continue
+			}
+			switch hr.Kind {
+			case HitViewport, HitTrack, HitRuler, HitPlayhead, HitTrimIn, HitTrimOut, HitSpanScene, HitSpanHidden:
+				t.Errorf("drawer cell (%d,%d) leaked through to %s", x, y, hr.Kind)
+			case HitButton:
+				if hr.Button != BtnHideSel && hr.Button != BtnUnhide && hr.Button != BtnSplit && hr.Button != BtnAddScene {
+					t.Errorf("drawer cell (%d,%d) leaked through to button %s", x, y, hr.Button)
+				}
+			}
+		}
+	}
+	// Uncovered left portions of Viewport, Track, and Ruler remain interactive.
+	if hr, ok := hm.HitTest(drawerLayout.PreviewInner.X, drawerLayout.PreviewInner.Y); !ok || hr.Kind != HitViewport {
+		t.Errorf("expected uncovered PreviewInner to remain HitViewport, got %+v ok=%v", hr, ok)
+	}
+	if hr, ok := hm.HitTest(drawerLayout.Ruler.X, drawerLayout.Ruler.Y); !ok || hr.Kind != HitRuler {
+		t.Errorf("expected uncovered Ruler to remain HitRuler, got %+v ok=%v", hr, ok)
+	}
+	if hr, ok := hm.HitTest(drawerLayout.Track.X, drawerLayout.Track.Y); !ok || hr.Kind != HitTrack {
+		t.Errorf("expected uncovered Track to remain HitTrack, got %+v ok=%v", hr, ok)
 	}
 }
 
@@ -1051,8 +1080,13 @@ func TestFormatFileSize(t *testing.T) {
 		{-10, ""},
 		{512, "512 B"},
 		{1536, "1.5 KB"},
+		{10*1024 - 1, "10 KB"},
 		{142 * 1024, "142 KB"},
+		{1023*1024 + 511, "1023 KB"},
+		{1023*1024 + 900, "1.0 MB"},
+		{1024*1024 - 1, "1.0 MB"},
 		{24 * 1024 * 1024 / 10, "2.4 MB"},
+		{1024*1024*1024 - 1, "1.0 GB"},
 		{3 * 1024 * 1024 * 1024, "3.0 GB"},
 	} {
 		if got := formatFileSize(tc.in); got != tc.want {
@@ -1237,6 +1271,29 @@ func TestRenderAddSceneButtonPromptAndHelp(t *testing.T) {
 	for _, want := range []string{"New scene: outro", "Create scene", "Cancel"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("create prompt render missing %q", want)
+		}
+	}
+
+	// Long prompt input tail-windows so cursor and action hints remain visible.
+	compactLayout := ComputeLayout(MinCompactCols, MinCompactRows, false)
+	longTail := "END_TAIL_123"
+	longInput := strings.Repeat("a", 80) + longTail
+	for _, tc := range []struct {
+		name   string
+		create bool
+		hint   string
+	}{
+		{"create", true, "[Enter] Create"},
+		{"rename", false, "[Enter] Apply"},
+	} {
+		st.RenamePrompt = RenamePrompt{Active: true, Create: tc.create, Input: longInput}
+		out, _ := RenderChrome(compactLayout, st)
+		grid := renderVirtualGrid(out, compactLayout.Cols, compactLayout.Rows, ' ')
+		statusRow := string(grid[compactLayout.Status.Y])
+		for _, want := range []string{"…", longTail + "█", tc.hint, "[Esc] Cancel"} {
+			if !strings.Contains(statusRow, want) {
+				t.Errorf("%s long prompt row %q missing %q", tc.name, statusRow, want)
+			}
 		}
 	}
 

@@ -376,7 +376,6 @@ func (d *Doc) AddScene(start, end time.Duration, name string) (SpanItem, error) 
 		End:   end,
 	})
 	d.Normalize()
-	d.Rev++
 	for _, s := range d.Spans {
 		if s.Type == event.SpanScene && s.Start == start && s.End == end {
 			return s, nil
