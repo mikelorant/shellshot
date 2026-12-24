@@ -120,10 +120,10 @@ func TestRecordScriptWrittenHiddenBlockIsTheOnlySpan(t *testing.T) {
 }
 
 // A recording made before the exit was left out of the recording has the
-// shell's exit text in a trailing hidden span. A replay of it is what it
-// always was: the span is counted as cut, and the screen it left is the last
-// frame.
-func TestReplayOfRecordingWithImplicitExitSpanIsUnchanged(t *testing.T) {
+// shell's exit text in a trailing hidden span. A replay cuts the trailing
+// hidden span so the exit text is not shown on the last frame unless
+// --show-hidden is passed.
+func TestReplayOfRecordingWithImplicitExitSpanHidesExitText(t *testing.T) {
 	t.Parallel()
 	path := spanRecording(t, func(w *bin.Writer) {
 		out(t, w, 100, "$ ")
@@ -142,11 +142,11 @@ func TestReplayOfRecordingWithImplicitExitSpanIsUnchanged(t *testing.T) {
 		return stdout, stderr
 	}
 	cut, stderr := run()
-	if n := strings.Count(cut, frameStart); n != 4 {
-		t.Errorf("default replay drew %d frames, want 4", n)
+	if n := strings.Count(cut, frameStart); n != 3 {
+		t.Errorf("default replay drew %d frames, want 3", n)
 	}
-	if !strings.Contains(cut, "$ exit") {
-		t.Errorf("the default replay does not end on the exit text: %q", cut)
+	if strings.Contains(cut, "$ exit") {
+		t.Errorf("the default replay leaked the exit text: %q", cut)
 	}
 	if !strings.Contains(stderr, "hidden       1 span cut, ") {
 		t.Errorf("summary lacks the cut span:\n%s", stderr)
@@ -154,6 +154,9 @@ func TestReplayOfRecordingWithImplicitExitSpanIsUnchanged(t *testing.T) {
 	shown, _ := run("--show-hidden")
 	if n := strings.Count(shown, frameStart); n != 4 {
 		t.Errorf("--show-hidden drew %d frames, want 4", n)
+	}
+	if !strings.Contains(shown, "$ exit") {
+		t.Errorf("--show-hidden replay lacks the exit text: %q", shown)
 	}
 }
 

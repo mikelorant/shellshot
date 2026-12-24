@@ -344,3 +344,43 @@ func TestExportMalformedSpanWarns(t *testing.T) {
 	}
 	checkDelays(t, a, 100, 200, 2000)
 }
+
+// trailingHiddenRecording prints "a", then enters a hidden span that prints
+// "QUIT" before ending, with EXIT later and no visible output after the span.
+//
+//	t=100 "a"  200 hidden begin  300 "QUIT"  500 hidden end  800 exit
+func trailingHiddenRecording(t *testing.T) string {
+	t.Helper()
+	return spanRecording(t, func(w *bin.Writer) {
+		out(t, w, 100, "a")
+		span(t, w, 200, spanBegin(1, event.SpanHidden, 0, "quit", event.SpanHints{}))
+		out(t, w, 300, "QUIT")
+		span(t, w, 500, spanEnd(1))
+		must(t, w.Exit(ms(800), 0))
+	})
+}
+
+func TestExportTrailingHiddenDoesNotLeakFinalFrame(t *testing.T) {
+	t.Parallel()
+	in := trailingHiddenRecording(t)
+
+	// blank 100ms, "a" 100ms (100..200) + 2s hold. The hidden screen "aQUIT"
+	// must not leak at 500ms (span end) or 800ms (EXIT).
+	cut, _ := exportSpans(t, in)
+	checkDelays(t, cut, 100, 2100)
+
+	// --show-hidden still renders the full recording including "aQUIT"; the
+	// screen does not change after 300ms, so 300..800 merges with the 2s hold.
+	shown, _ := exportSpans(t, in, "--show-hidden")
+	checkDelays(t, shown, 100, 200, 2500)
+
+	if len(cut.Frames) != 2 || len(shown.Frames) != 3 {
+		t.Fatalf("frames = %d and %d, want 2 and 3", len(cut.Frames), len(shown.Frames))
+	}
+	if !samePixels(compose(t, cut, 1), compose(t, shown, 1)) {
+		t.Error("final frame of cut export does not match pre-hidden screen")
+	}
+	if samePixels(compose(t, cut, 1), compose(t, shown, 2)) {
+		t.Error("final frame of cut export leaked the post-hidden screen")
+	}
+}

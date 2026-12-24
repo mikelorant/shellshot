@@ -103,27 +103,53 @@ func (s *prefixSource) incompleteReason() string {
 	return ""
 }
 
+// spanSource wraps a prefixSource to record the recording's tail timestamps
+// (last event and last visible event) while spans.Scan reads it.
+type spanSource struct {
+	src  *prefixSource
+	tail spanplan.Tail
+}
+
+func (s *spanSource) Next() (bin.Event, error) {
+	ev, err := s.src.Next()
+	if err != nil {
+		return ev, err
+	}
+	at := max(ev.At, s.tail.LastEvent)
+	s.tail.LastEvent = at
+	if (ev.Kind == event.KindOut && len(ev.Data) > 0) || ev.Kind == event.KindResize {
+		s.tail.HasVisible = true
+		s.tail.LastVisible = at
+	}
+	return ev, nil
+}
+
 // scanSpans reads the recording at path to its end and returns its scenes and
-// hidden spans. A torn tail is not an error (the valid prefix is scanned), and
-// neither is damage further in: the spans found so far are returned and the
-// frame replay reports the damage. A malformed SPAN event ends the list
-// early: the spans found so far are returned together with an error wrapping
-// event.ErrMalformedSpan.
-func scanSpans(path string) ([]spans.Span, error) {
+// hidden spans together with the recording's tail timestamps. A torn tail is
+// not an error (the valid prefix is scanned), and neither is damage further
+// in: the spans found so far are returned and the frame replay reports the
+// damage. A malformed SPAN event ends the list early: the spans found so far
+// are returned together with an error wrapping event.ErrMalformedSpan.
+func scanSpans(path string) ([]spans.Span, *spanplan.Tail, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	r, err := bin.NewReader(f, bin.ReaderOptions{})
 	if err != nil {
-		return nil, openError(path, err)
+		return nil, nil, openError(path, err)
 	}
-	found, err := spans.Scan(&prefixSource{r: r})
-	if err != nil && !errors.Is(err, event.ErrMalformedSpan) {
+	src := &spanSource{src: &prefixSource{r: r}}
+	found, err := spans.Scan(src)
+	var tail *spanplan.Tail
+	if err == nil {
+		t := src.tail
+		tail = &t
+	} else if !errors.Is(err, event.ErrMalformedSpan) {
 		err = nil
 	}
-	return found, err
+	return found, tail, err
 }
 
 // openFrames opens the recording at path and returns a frame iterator over
@@ -175,11 +201,13 @@ func planSpans(cmd *cobra.Command, input string, o spanplan.Options) (spanplan.P
 	if o.IgnoreHints && o.ShowHidden {
 		return spanplan.Plan{}, nil
 	}
-	found, err := scanSpans(input)
+	found, tail, err := scanSpans(input)
 	if errors.Is(err, event.ErrMalformedSpan) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "shellshot: %v; scenes and hidden spans after it are ignored\n", err)
+		tail = nil
 	} else if err != nil {
 		return spanplan.Plan{}, err
 	}
+	o.Tail = tail
 	return spanplan.Build(found, o)
 }

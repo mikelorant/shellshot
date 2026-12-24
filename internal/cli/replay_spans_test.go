@@ -215,3 +215,29 @@ func TestReplaySpanFlagOverrides(t *testing.T) {
 		t.Error("replay has a --hold flag")
 	}
 }
+
+func TestReplayTrailingHiddenDoesNotLeakFinalFrame(t *testing.T) {
+	t.Parallel()
+	path := trailingHiddenRecording(t)
+	run := func(args ...string) string {
+		t.Helper()
+		code, stdout, stderr := runReplayCmd(t, append([]string{path, "--speed", "1000", "--fps", "10", "--clear", "--keep-leading-blank"}, args...)...)
+		if code != 0 {
+			t.Fatalf("replay %v: exit %d, stderr %q", args, code, stderr)
+		}
+		return stdout
+	}
+
+	cut := run()
+	if strings.Contains(cut, "QUIT") {
+		t.Errorf("default replay leaked trailing hidden text: %q", cut)
+	}
+	if n := strings.Count(cut, frameStart); n != 2 {
+		t.Errorf("default replay drew %d frames, want 2", n)
+	}
+
+	shown := run("--show-hidden")
+	if !strings.Contains(shown, "QUIT") {
+		t.Errorf("--show-hidden replay lacks trailing hidden text: %q", shown)
+	}
+}

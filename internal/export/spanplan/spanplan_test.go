@@ -285,3 +285,171 @@ func TestBuildSegmentsTable(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildTrailingHiddenWithTail(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		found    []spans.Span
+		opts     Options
+		wantSegs []timeline.Segment
+		wantB    []time.Duration
+	}{
+		{
+			name:  "trailing hidden with output inside and EXIT after end extends past LastEvent and drops end boundary",
+			found: []spans.Span{hidden(1, 0, 13*sec, 14*sec)},
+			opts: Options{Tail: &Tail{
+				HasVisible:  true,
+				LastVisible: 13*sec + 500*time.Millisecond,
+				LastEvent:   15 * sec,
+			}},
+			wantSegs: []timeline.Segment{{From: 13 * sec, To: 15*sec + 1, Skip: true}},
+			wantB:    []time.Duration{13 * sec},
+		},
+		{
+			name:  "middle hidden with visible output after end keeps end boundary",
+			found: []spans.Span{hidden(1, 0, 2*sec, 3*sec)},
+			opts: Options{Tail: &Tail{
+				HasVisible:  true,
+				LastVisible: 5 * sec,
+				LastEvent:   6 * sec,
+			}},
+			wantSegs: []timeline.Segment{{From: 2 * sec, To: 3 * sec, Skip: true}},
+			wantB:    []time.Duration{2 * sec, 3 * sec},
+		},
+		{
+			name:  "show hidden ignores trailing hidden tail",
+			found: []spans.Span{hidden(1, 0, 13*sec, 14*sec)},
+			opts: Options{
+				ShowHidden: true,
+				Tail: &Tail{
+					HasVisible:  true,
+					LastVisible: 13*sec + 500*time.Millisecond,
+					LastEvent:   15 * sec,
+				},
+			},
+			wantSegs: nil,
+			wantB:    nil,
+		},
+		{
+			name:  "trailing hidden with no visible output in recording",
+			found: []spans.Span{hidden(1, 0, sec, 2*sec)},
+			opts: Options{Tail: &Tail{
+				HasVisible: false,
+				LastEvent:  3 * sec,
+			}},
+			wantSegs: []timeline.Segment{{From: sec, To: 3*sec + 1, Skip: true}},
+			wantB:    []time.Duration{sec},
+		},
+		{
+			name: "trailing hidden ending at enclosing scene end drops shared end boundary and preserves hold",
+			found: []spans.Span{
+				scene(1, sec, 5*sec, event.SpanHints{Speed: 2000, Hold: sec}),
+				hidden(2, 1, 3*sec, 5*sec),
+			},
+			opts: Options{Tail: &Tail{
+				HasVisible:  true,
+				LastVisible: 4 * sec,
+				LastEvent:   6 * sec,
+			}},
+			wantSegs: []timeline.Segment{
+				{From: sec, To: 3 * sec, Speed: 2},
+				{From: 3 * sec, To: 6*sec + 1, Speed: 2, Skip: true, Hold: sec},
+			},
+			wantB: []time.Duration{sec, 3 * sec},
+		},
+		{
+			name: "trailing hidden inside scene that ends later folds scene hold and drops tail boundaries",
+			found: []spans.Span{
+				scene(1, sec, 6*sec, event.SpanHints{Speed: 2000, Hold: sec}),
+				hidden(2, 1, 3*sec, 4*sec),
+			},
+			opts: Options{Tail: &Tail{
+				HasVisible:  true,
+				LastVisible: 3*sec + 500*time.Millisecond,
+				LastEvent:   7 * sec,
+			}},
+			wantSegs: []timeline.Segment{
+				{From: sec, To: 3 * sec, Speed: 2},
+				{From: 3 * sec, To: 7*sec + 1, Speed: 2, Skip: true, Hold: sec},
+			},
+			wantB: []time.Duration{sec, 3 * sec},
+		},
+		{
+			name: "two adjacent trailing hidden spans merge and drop internal and end boundaries",
+			found: []spans.Span{
+				hidden(1, 0, 2*sec, 3*sec),
+				hidden(2, 0, 3*sec, 4*sec),
+			},
+			opts: Options{Tail: &Tail{
+				HasVisible:  true,
+				LastVisible: 3*sec + 500*time.Millisecond,
+				LastEvent:   5 * sec,
+			}},
+			wantSegs: []timeline.Segment{{From: 2 * sec, To: 5*sec + 1, Skip: true}},
+			wantB:    []time.Duration{2 * sec},
+		},
+		{
+			name:  "unclosed trailing hidden extends past LastEvent",
+			found: []spans.Span{{ID: 1, Type: event.SpanHidden, Start: 2 * sec, End: 4 * sec, Open: true}},
+			opts: Options{Tail: &Tail{
+				HasVisible:  true,
+				LastVisible: 4 * sec,
+				LastEvent:   4 * sec,
+			}},
+			wantSegs: []timeline.Segment{{From: 2 * sec, To: 4*sec + 1, Skip: true}},
+			wantB:    []time.Duration{2 * sec},
+		},
+		{
+			name:  "no-hints still trims trailing hidden",
+			found: []spans.Span{scene(1, 0, 5*sec, allHints), hidden(2, 1, 3*sec, 4*sec)},
+			opts: Options{
+				IgnoreHints: true,
+				Tail: &Tail{
+					HasVisible:  true,
+					LastVisible: 3*sec + 500*time.Millisecond,
+					LastEvent:   5 * sec,
+				},
+			},
+			wantSegs: []timeline.Segment{{From: 3 * sec, To: 5*sec + 1, Skip: true}},
+			wantB:    []time.Duration{3 * sec},
+		},
+		{
+			name:  "LastVisible at zero with trailing hidden later",
+			found: []spans.Span{hidden(1, 0, 2*sec, 3*sec)},
+			opts: Options{Tail: &Tail{
+				HasVisible:  true,
+				LastVisible: 0,
+				LastEvent:   4 * sec,
+			}},
+			wantSegs: []timeline.Segment{{From: 2 * sec, To: 4*sec + 1, Skip: true}},
+			wantB:    []time.Duration{2 * sec},
+		},
+		{
+			name:  "LastEvent before lastHiddenEnd leaves plan unchanged",
+			found: []spans.Span{hidden(1, 0, 2*sec, 4*sec)},
+			opts: Options{Tail: &Tail{
+				HasVisible:  true,
+				LastVisible: 3 * sec,
+				LastEvent:   3 * sec,
+			}},
+			wantSegs: []timeline.Segment{{From: 2 * sec, To: 4 * sec, Skip: true}},
+			wantB:    []time.Duration{2 * sec, 4 * sec},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p, err := Build(tt.found, tt.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(p.Segments, tt.wantSegs) {
+				t.Errorf("Segments = %+v, want %+v", p.Segments, tt.wantSegs)
+			}
+			if !reflect.DeepEqual(p.Boundaries, tt.wantB) {
+				t.Errorf("Boundaries = %v, want %v", p.Boundaries, tt.wantB)
+			}
+		})
+	}
+}
