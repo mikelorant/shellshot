@@ -26,7 +26,7 @@ const (
 	bgBar           = "\x1b[48;2;22;25;34m"    // #161922 bars / chrome
 	bgPanel         = "\x1b[48;2;19;22;32m"    // #131620 recessed panels
 	bgCard          = "\x1b[48;2;24;28;40m"    // #181c28 span card surface
-	bgCardActive    = "\x1b[48;2;30;37;56m"    // #1e2538 active span card
+	bgCardActive    = "\x1b[48;2;40;54;82m"    // #283652 active span card
 	bgTrack         = "\x1b[48;2;26;31;46m"    // #1a1f2e subtle timeline track
 	bgTrimOut       = "\x1b[48;2;17;19;26m"    // #11131a trimmed-out wing
 	bgHidden        = "\x1b[48;2;36;24;32m"    // #241820 hidden span tint
@@ -1428,8 +1428,14 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 			}
 
 			cardBg := bgCard
+			leftBar := "▍"
 			if selected {
-				cardBg = bgCardActive
+				leftBar = "▌"
+				if isHidden {
+					cardBg = bgHiddenStrong
+				} else {
+					cardBg = bgCardActive
+				}
 			} else if isHidden {
 				cardBg = bgHidden
 			}
@@ -1461,16 +1467,13 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 			if rowsPerItem == 2 && rowY+1 < innerY+listH {
 				spanRows = 2
 
-				// Line 1: ▍ [BADGE] 01 · name          ● ACTIVE
+				// Line 1: ▍ [BADGE] 01 · name               ●
 				drawIndent(rowY, false)
 				moveTo(b, cardX, rowY)
 
 				rightBadge := ""
 				rightStyle := cardBg + fgMuted
-				if selected {
-					rightBadge = "● ACTIVE "
-					rightStyle = cardBg + ansiBold + fgBlue
-				} else if inPlayhead {
+				if inPlayhead {
 					rightBadge = "● "
 					rightStyle = cardBg + fgGreen
 				}
@@ -1491,7 +1494,7 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 				if !selected && isHidden {
 					titleFg = fgText
 				}
-				b.WriteString(cardBg + accentFg + "▍" +
+				b.WriteString(cardBg + accentFg + leftBar +
 					cardBg + " " +
 					badgeBg + ansiBold + accentFg + badgeText +
 					ansiReset + cardBg + " " +
@@ -1520,7 +1523,7 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 				timeText = fitPlain(timeText, timeBudget)
 				gap2 := max(0, cardW-2-ansi.StringWidth(timeText)-durW)
 
-				b.WriteString(cardBg + accentFg + "▍" +
+				b.WriteString(cardBg + accentFg + leftBar +
 					cardBg + " " +
 					fgMuted + timeText +
 					cardBg + strings.Repeat(" ", gap2) +
@@ -1537,7 +1540,7 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 				}
 				marker := ""
 				if selected {
-					marker = "● "
+					marker = "▸ "
 				}
 				labelBudget := max(0, cardW-2-durW)
 				label := fitPlain(fmt.Sprintf("%s%02d %s %s", marker, i+1, tag, name), labelBudget)
@@ -1546,7 +1549,7 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 				if selected {
 					nameFg = ansiBold + fgBright
 				}
-				b.WriteString(cardBg + accentFg + "▍" +
+				b.WriteString(cardBg + accentFg + leftBar +
 					cardBg + " " +
 					nameFg + label +
 					cardBg + strings.Repeat(" ", gap) +

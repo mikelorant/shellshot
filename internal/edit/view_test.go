@@ -88,7 +88,6 @@ func TestRenderChromeStandard120x36(t *testing.T) {
 		"Timeline (zoom 1.0×)",
 		"SCENE",
 		"HIDDEN",
-		"● ACTIVE",
 		" Hide ",
 		" Unhide ",
 		" Split ",
@@ -110,6 +109,8 @@ func TestRenderChromeStandard120x36(t *testing.T) {
 		"drag ruler=scrub",
 		"120×36 standard",
 		"● UNSAVED",
+		"● ACTIVE",
+		"SELECTED",
 		"h Hide",
 		"u Unhide",
 		"x Split",
@@ -965,8 +966,17 @@ func TestRenderSpansPanelCompactCardDurResetAndSplitButton(t *testing.T) {
 	out := b.String()
 
 	assertNoBoldAt(t, out, "4.2s ")
+	if !strings.Contains(out, bgCardActive+fgBlue+"▌") {
+		t.Fatalf("expected selected 1-row scene card to use bgCardActive and ▌ bar")
+	}
 
 	plain := ansi.Strip(out)
+	if !strings.Contains(plain, "▸ 01 S setup") {
+		t.Fatalf("expected selected 1-row card to use '▸ ' prefix, got %q", plain)
+	}
+	if strings.Contains(plain, "● 01 S setup") {
+		t.Fatalf("selected 1-row card must not use '● ' prefix, got %q", plain)
+	}
 	for _, want := range []string{" Hide ", " Unhide ", " Split "} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("expected clickable %q pill in footer, got %q", want, plain)
@@ -1780,16 +1790,127 @@ func TestRenderSpansPanelEndDotOnTrailingSpan(t *testing.T) {
 			tailRow = line
 		}
 	}
-	if !strings.Contains(introRow, "● ACTIVE") {
-		t.Fatalf("expected selected intro card to show ACTIVE badge, got %q", introRow)
+	if strings.Contains(introRow, "● ACTIVE") || strings.Contains(introRow, "SELECTED") {
+		t.Fatalf("selected intro card must not show ACTIVE or SELECTED badge, got %q", introRow)
+	}
+	if !strings.Contains(introRow, "▌") {
+		t.Fatalf("expected selected intro card to show ▌ bar, got %q", introRow)
+	}
+	if !strings.Contains(b.String(), bgCardActive+fgBlue+"▌") {
+		t.Fatalf("expected selected intro card to use bgCardActive highlight")
 	}
 	if !strings.Contains(tailRow, "● ") {
 		t.Fatalf("expected trailing span ending at dur to show playhead dot when Playhead==dur, got %q", tailRow)
 	}
-	if strings.Contains(tailRow, "● ACTIVE") {
-		t.Fatalf("unselected trailing span must not show ACTIVE badge, got %q", tailRow)
+	if strings.Contains(tailRow, "● ACTIVE") || strings.Contains(tailRow, "SELECTED") {
+		t.Fatalf("unselected trailing span must not show ACTIVE or SELECTED badge, got %q", tailRow)
 	}
 	if !strings.Contains(b.String(), fgGreen+"● ") {
 		t.Fatalf("expected green playhead dot on trailing span ending at dur")
 	}
+}
+
+func TestRenderSpansPanelSelectedHighlightAndPlayheadDot(t *testing.T) {
+	dur := 10 * time.Second
+	doc := &Doc{
+		Duration: dur,
+		Spans: []SpanItem{
+			{ID: 1, Type: event.SpanScene, Name: "intro", Start: 0, End: 5 * time.Second},
+			{ID: 2, Type: event.SpanHidden, Name: "secret", Start: 5 * time.Second, End: dur},
+		},
+	}
+
+	findRow := func(grid [][]rune, needle string) string {
+		for _, r := range grid {
+			if line := string(r); strings.Contains(line, needle) {
+				return line
+			}
+		}
+		return ""
+	}
+
+	cases := []struct {
+		name         string
+		selIdx       int
+		playhead     time.Duration
+		selName      string
+		otherName    string
+		wantSelSeq   string
+		wantDotSeq   string
+		wantOtherSeq string
+	}{
+		{
+			name:         "selected scene with playhead dot",
+			selIdx:       0,
+			playhead:     2 * time.Second,
+			selName:      "intro",
+			otherName:    "secret",
+			wantSelSeq:   bgCardActive + fgBlue + "▌",
+			wantDotSeq:   bgCardActive + fgGreen + "● ",
+			wantOtherSeq: bgHidden + fgRed + "▍",
+		},
+		{
+			name:         "selected hidden with playhead dot",
+			selIdx:       1,
+			playhead:     7 * time.Second,
+			selName:      "secret",
+			otherName:    "intro",
+			wantSelSeq:   bgHiddenStrong + fgRed + "▌",
+			wantDotSeq:   bgHiddenStrong + fgGreen + "● ",
+			wantOtherSeq: bgCard + fgBlue + "▍",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := sampleState(doc)
+			st.SelectedSpan = tc.selIdx
+			st.Playhead = tc.playhead
+			_, _, _, _, spans := docSnapshot(doc)
+
+			layout := Layout{SpansPanel: Rect{X: 0, Y: 0, W: 38, H: 12}, Cols: 38, Rows: 12}
+			var b strings.Builder
+			var hits HitMap
+			renderSpansPanel(&b, layout, st, spans, &hits)
+			out := b.String()
+			plain := ansi.Strip(out)
+			grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+
+			if strings.Contains(plain, "● ACTIVE") || strings.Contains(plain, "SELECTED") {
+				t.Fatalf("spans panel must not render ACTIVE or SELECTED text, got %q", plain)
+			}
+			selRow := findRow(grid, tc.selName)
+			if !strings.Contains(selRow, "▌") || !strings.Contains(selRow, "● ") {
+				t.Fatalf("expected selected in-playhead row to show ▌ and ●, got %q", selRow)
+			}
+			if !strings.Contains(out, tc.wantSelSeq) || !strings.Contains(out, tc.wantDotSeq) {
+				t.Fatalf("missing expected selected highlight/dot escape sequence")
+			}
+			otherRow := findRow(grid, tc.otherName)
+			if !strings.Contains(otherRow, "▍") || !strings.Contains(out, tc.wantOtherSeq) {
+				t.Fatalf("expected unselected row to use ▍ and unselected bg, got %q", otherRow)
+			}
+		})
+	}
+
+	t.Run("compact 1-row selected hidden card", func(t *testing.T) {
+		st := sampleState(doc)
+		st.SelectedSpan = 1
+		st.Playhead = 7 * time.Second
+		_, _, _, _, spans := docSnapshot(doc)
+
+		layout := Layout{SpansPanel: Rect{X: 0, Y: 0, W: 38, H: 6}, Cols: 38, Rows: 6}
+		var b strings.Builder
+		var hits HitMap
+		renderSpansPanel(&b, layout, st, spans, &hits)
+		out := b.String()
+		plain := ansi.Strip(out)
+
+		if !strings.Contains(out, bgHiddenStrong+fgRed+"▌") {
+			t.Fatalf("expected selected 1-row hidden card to use bgHiddenStrong and ▌ bar")
+		}
+		if !strings.Contains(plain, "▸ 02 H secret") || strings.Contains(plain, "● 02 H secret") {
+			t.Fatalf("expected selected 1-row hidden card to use '▸ ' prefix only, got %q", plain)
+		}
+	})
 }
