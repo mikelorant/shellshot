@@ -78,9 +78,7 @@ func newProgressTracker(ops []Op, fn func(Progress)) *progressTracker {
 	done, total := stepsDone(ops)
 	scopes := make([]string, len(ops))
 	for i, op := range ops {
-		if m := op.OpMeta(); m.Pos.Line != 0 {
-			scopes[i] = scopeName(m)
-		}
+		scopes[i] = scopeName(op.OpMeta())
 	}
 	return &progressTracker{fn: fn, done: done, total: total, scopes: scopes}
 }

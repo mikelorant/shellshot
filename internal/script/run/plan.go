@@ -32,7 +32,8 @@ const (
 type Plan struct {
 	Process Process
 	// Ops are the steps in execution order. They always end with the exit
-	// sequence: a final drain and the exit, outside any span.
+	// sequence: a final drain and the exit, outside any span except when a
+	// trailing top-level hidden block wraps the drain.
 	Ops []Op
 }
 

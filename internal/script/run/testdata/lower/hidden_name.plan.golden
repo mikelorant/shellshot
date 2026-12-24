@@ -26,6 +26,6 @@ ops
   17  14:3    hidden           type "echo cleanup" typing=0s
   18  14:3    hidden           press enter after-gap typing=0s
   19  14:3    hidden           settle quiet=200ms timeout=15s (fails at timeout)
-  20  15:1    hidden           span-end #4
-  21  -       -                drain quiet=200ms timeout=2s (never fails)
+  20  -       hidden           drain quiet=200ms timeout=2s (never fails)
+  21  15:1    hidden           span-end #4
   22  -       -                exit grace=2s

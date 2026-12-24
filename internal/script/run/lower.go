@@ -13,8 +13,9 @@ import (
 // Lower converts a validated script into a Plan. It resolves every scope: each
 // op carries the settings in effect at its position, SPAN begin and end are
 // explicit ops, and the end-of-script exit sequence (a final drain, then the
-// exit, outside any span) is always appended. Lower does not read the environment, so equal
-// scripts give equal plans.
+// exit, outside any span except that a trailing top-level hidden block wraps
+// the final drain) is always appended. Lower does not read the environment, so
+// equal scripts give equal plans.
 //
 // The script must have passed the validator. Lower still returns an error,
 // naming the position, for a value it cannot read or a structure it cannot
@@ -246,10 +247,26 @@ func (l *lowerer) linger(m Meta) {
 
 // exitSequence appends the end of the script (docs/research/script-format.md
 // §7.4): a final drain that never fails, then the exit, which stops the
-// recording of the terminal before it shuts the shell down. The sequence is in
-// no span: what the shell prints while it exits is not recorded. sc is the
-// setting state at the end of the script.
+// recording of the terminal before it shuts the shell down. When the script
+// ends with a top-level hidden block, the drain runs inside that hidden span
+// so late output cannot leak past its end before OpExit silences recording;
+// otherwise the sequence is in no span. sc is the setting state at the end of
+// the script.
 func (l *lowerer) exitSequence(sc Settings) {
+	if n := len(l.plan.Ops); n > 0 {
+		if end, ok := l.plan.Ops[n-1].(OpSpanEnd); ok && end.Hidden && end.Scene == "" {
+			drain := OpSettle{
+				Meta:    Meta{Hidden: true, Eff: end.Eff},
+				Quiet:   end.Eff.quiet(),
+				Timeout: DrainTimeout,
+				Drain:   true,
+			}
+			l.plan.Ops[n-1] = drain
+			l.emit(end)
+			l.emit(OpExit{Meta: Meta{Eff: sc}, Grace: ExitGrace})
+			return
+		}
+	}
 	m := Meta{Eff: sc}
 	l.emit(OpSettle{Meta: m, Quiet: sc.quiet(), Timeout: DrainTimeout, Drain: true})
 	l.emit(OpExit{Meta: m, Grace: ExitGrace})

@@ -441,10 +441,14 @@ func TestSceneNameOnOps(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 	n := len(p.Ops)
-	for _, op := range p.Ops[n-2:] {
-		if m := op.OpMeta(); m.Scene != "" || m.Hidden {
-			t.Errorf("exit op meta = %+v", m)
-		}
+	if drain := p.Ops[n-3].(OpSettle); !drain.Drain || drain.Scene != "" || !drain.Hidden {
+		t.Errorf("drain op = %+v, want hidden drain outside scene", drain)
+	}
+	if end := p.Ops[n-2].(OpSpanEnd); end.Scene != "" || !end.Hidden {
+		t.Errorf("span-end op = %+v, want trailing hidden span end", end)
+	}
+	if exit := p.Ops[n-1].(OpExit); exit.Scene != "" || exit.Hidden {
+		t.Errorf("exit op meta = %+v, want plain exit", exit.OpMeta())
 	}
 }
 
@@ -506,7 +510,7 @@ func TestExitSequenceExactlyOnceAndInNoSpan(t *testing.T) {
 		"size 80x24\n",
 		"mark a\n",
 		"scene a {\n  type x\n}\n",
-		"hidden {\n  type x\n}\nhidden {\n  type y\n}\n",
+		"hidden {\n  type x\n}\nmark after\n",
 		"linger 1s\nrun x\n",
 	} {
 		p := lowerSrc(t, src)
