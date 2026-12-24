@@ -752,3 +752,118 @@ func TestReaderBlocks(t *testing.T) {
 		})
 	}
 }
+
+func TestReaderDict(t *testing.T) {
+	t.Parallel()
+
+	t.Run("absent", func(t *testing.T) {
+		var buf bytes.Buffer
+		w, err := NewWriter(&buf, testHead(), WriterOptions{
+			Now: func() time.Time { return time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Output(10*time.Millisecond, []byte("hi")); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range openers {
+			t.Run(o.name, func(t *testing.T) {
+				r, err := o.open(buf.Bytes(), ReaderOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				id, cid, data, ok := r.Dict()
+				if ok || id != 0 || cid != 0 || data != nil {
+					t.Fatalf("Dict() = (%d, %v, %q, %v), want (0, 0, nil, false)", id, cid, data, ok)
+				}
+			})
+		}
+	})
+
+	t.Run("present and cloned", func(t *testing.T) {
+		golden := readGolden(t)
+		for _, o := range openers {
+			t.Run(o.name, func(t *testing.T) {
+				r, err := o.open(golden, ReaderOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				id, cid, data, ok := r.Dict()
+				if !ok {
+					t.Fatal("Dict() ok = false, want true")
+				}
+				if id != 7 || cid != codec.Zstd || !bytes.Equal(data, goldenDict) {
+					t.Fatalf("Dict() = (%d, %v, len=%d), want (7, zstd, len=%d)", id, cid, len(data), len(goldenDict))
+				}
+				// Mutating returned slice must not affect subsequent Dict() calls or block decoding.
+				data[0] ^= 0xff
+				id2, cid2, data2, ok2 := r.Dict()
+				if !ok2 || id2 != 7 || cid2 != codec.Zstd || !bytes.Equal(data2, goldenDict) {
+					t.Fatalf("Dict() after mutation = (%d, %v, mutated=%v, ok=%v), want intact clone", id2, cid2, !bytes.Equal(data2, goldenDict), ok2)
+				}
+				if _, err := drain(t, r); err != io.EOF {
+					t.Fatalf("drain after mutating Dict() copy: %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("preserves codec", func(t *testing.T) {
+		dict := bytes.Repeat([]byte("abc123"), 16)
+		for _, tc := range []struct {
+			name string
+			o    WriterOptions
+			want codec.ID
+		}{
+			{"none", WriterOptions{Uncompressed: true, Dict: dict, DictID: 3}, codec.None},
+			{"flate", WriterOptions{Codec: codec.Flate, Dict: dict, DictID: 9}, codec.Flate},
+			{"zstd", WriterOptions{Codec: codec.Zstd, Dict: dict, DictID: 5}, codec.Zstd},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var buf bytes.Buffer
+				tc.o.Now = func() time.Time { return time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC) }
+				w := mustWriter(t, &buf, testHead(), tc.o)
+				if err := w.Output(10*time.Millisecond, []byte("abc123")); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+				r, err := OpenAt(bytes.NewReader(buf.Bytes()), int64(buf.Len()), ReaderOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				id, cid, data, ok := r.Dict()
+				if !ok || id != tc.o.DictID || cid != tc.want || !bytes.Equal(data, dict) {
+					t.Fatalf("Dict() = (%d, %v, match=%v, ok=%v), want (%d, %v, true, true)", id, cid, bytes.Equal(data, dict), ok, tc.o.DictID, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("lowest id wins deterministically", func(t *testing.T) {
+		dictA := []byte("dict-a-payload")
+		dictB := []byte("dict-b-payload")
+		hp, err := testHead().Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data []byte
+		data = append(data, chunk.Magic...)
+		data = append(data, rawChunkBytes(t, chunk.TypeHead, hp)...)
+		data = append(data, rawChunkBytes(t, chunk.TypeDict, appendDictPayload(nil, 12, codec.Flate, dictB))...)
+		data = append(data, rawChunkBytes(t, chunk.TypeDict, appendDictPayload(nil, 4, codec.Zstd, dictA))...)
+		r, err := NewReader(bytes.NewReader(data), ReaderOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, cid, got, ok := r.Dict()
+		if !ok || id != 4 || cid != codec.Zstd || !bytes.Equal(got, dictA) {
+			t.Fatalf("Dict() = (%d, %v, %q, %v), want (4, zstd, %q, true)", id, cid, got, ok, dictA)
+		}
+	})
+}

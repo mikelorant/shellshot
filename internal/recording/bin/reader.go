@@ -54,7 +54,7 @@ type Reader struct {
 	tickNS uint64
 	theme  *head.Theme
 	meta   map[string]string
-	dicts  map[uint64][]byte
+	dicts  map[uint64]dictEntry
 
 	br    *bufio.Reader
 	cr    *chunk.Reader
@@ -83,6 +83,11 @@ type Reader struct {
 	table *blockTable
 }
 
+type dictEntry struct {
+	codec codec.ID
+	data  []byte
+}
+
 type rawChunk struct {
 	typ     chunk.Type
 	payload []byte
@@ -109,7 +114,7 @@ func OpenAt(r io.ReaderAt, size int64, o ReaderOptions) (*Reader, error) {
 }
 
 func newReader(src io.Reader, ra io.ReaderAt, size int64, o ReaderOptions) (*Reader, error) {
-	rd := &Reader{opts: o, reg: o.Registry, dicts: map[uint64][]byte{}, ra: ra, size: size}
+	rd := &Reader{opts: o, reg: o.Registry, dicts: map[uint64]dictEntry{}, ra: ra, size: size}
 	if rd.reg == nil {
 		rd.reg = codec.DefaultRegistry()
 	}
@@ -219,14 +224,14 @@ func (r *Reader) handleOther(c *rawChunk) error {
 	case chunk.TypeHead:
 		return fmt.Errorf("%w: second HEAD chunk", ErrCorrupt)
 	case chunk.TypeDict:
-		id, _, dict, err := parseDictPayload(c.payload)
+		id, cid, dict, err := parseDictPayload(c.payload)
 		if err != nil {
 			return err
 		}
-		if old, dup := r.dicts[id]; dup && !bytes.Equal(old, dict) {
+		if old, dup := r.dicts[id]; dup && (old.codec != cid || !bytes.Equal(old.data, dict)) {
 			return fmt.Errorf("%w: dictionary %d redefined", ErrCorrupt, id)
 		}
-		r.dicts[id] = bytes.Clone(dict)
+		r.dicts[id] = dictEntry{codec: cid, data: bytes.Clone(dict)}
 		return nil
 	}
 	if c.typ.Ancillary() {
@@ -260,6 +265,23 @@ func (r *Reader) Theme() *head.Theme {
 
 // Meta returns the meta key/value pairs that preceded the first event, or nil.
 func (r *Reader) Meta() map[string]string { return maps.Clone(r.meta) }
+
+// Dict returns the loaded preset dictionary with the smallest ID, along with
+// its ID and codec, or ok == false if no DICT chunk has been read. The
+// returned data slice is a clone so callers may mutate it safely.
+func (r *Reader) Dict() (id uint64, c codec.ID, data []byte, ok bool) {
+	for k := range r.dicts {
+		if !ok || k < id {
+			id = k
+			ok = true
+		}
+	}
+	if !ok {
+		return 0, 0, nil, false
+	}
+	d := r.dicts[id]
+	return id, d.codec, bytes.Clone(d.data), true
+}
 
 // Blocks returns the number of EVNT blocks decoded since NewReader, OpenAt or
 // the last Seek. After Next returns io.EOF it is the number of blocks read.
@@ -337,7 +359,7 @@ func (r *Reader) advance() error {
 
 func (r *Reader) lookupDict(id uint64) ([]byte, bool) {
 	d, ok := r.dicts[id]
-	return d, ok
+	return d.data, ok
 }
 
 func blockError(err error) error {
@@ -436,9 +458,9 @@ func (r *Reader) buildTable() (*blockTable, error) {
 				t.end = off
 				return t, nil
 			}
-			if id, _, dict, err := parseDictPayload(payload); err == nil {
+			if id, cid, dict, err := parseDictPayload(payload); err == nil {
 				if _, dup := r.dicts[id]; !dup {
-					r.dicts[id] = bytes.Clone(dict)
+					r.dicts[id] = dictEntry{codec: cid, data: bytes.Clone(dict)}
 				}
 			}
 		case typ == chunk.TypeHead, !typ.Ancillary():
