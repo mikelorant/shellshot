@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -34,6 +35,8 @@ var (
 	ErrSpanNotFound = errors.New("edit: span not found")
 	// ErrInvalidName is returned when a span name exceeds MaxSpanName or is invalid UTF-8.
 	ErrInvalidName = errors.New("edit: invalid span name")
+	// ErrSceneOverlap is returned when adding a scene whose range overlaps an existing scene.
+	ErrSceneOverlap = errors.New("edit: scene overlaps existing scene")
 )
 
 // Trim stores dedicated recording trim bounds in nanoseconds (time.Duration),
@@ -335,14 +338,77 @@ func (d *Doc) SplitAt(t time.Duration) error {
 	return nil
 }
 
-// Rename updates the name of the span with the given ID after validating UTF-8
-// and event.MaxSpanName.
-func (d *Doc) Rename(id uint64, name string) error {
+// AddScene inserts a new named SpanScene covering [start, end] after
+// validating range bounds, name rules, and non-overlap with existing scenes.
+// Out-of-range end values are clamped to d.Duration (matching HideRange).
+// Hidden spans crossing the new scene boundaries are split and linked by
+// Normalize. It returns the normalized SpanItem with its assigned ID.
+func (d *Doc) AddScene(start, end time.Duration, name string) (SpanItem, error) {
+	if start < 0 || end <= start {
+		return SpanItem{}, ErrEmptyRange
+	}
+	start = clampDuration(start, 0, d.Duration)
+	end = clampDuration(end, 0, d.Duration)
+	if end <= start {
+		return SpanItem{}, ErrEmptyRange
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return SpanItem{}, fmt.Errorf("%w: empty scene name", ErrInvalidName)
+	}
+	if err := validateSpanName(name); err != nil {
+		return SpanItem{}, err
+	}
+	if d.sceneOverlaps(start, end) {
+		return SpanItem{}, ErrSceneOverlap
+	}
+	var maxID uint64
+	for _, s := range d.Spans {
+		if s.ID > maxID {
+			maxID = s.ID
+		}
+	}
+	d.Spans = append(d.Spans, SpanItem{
+		ID:    maxID + 1,
+		Type:  event.SpanScene,
+		Name:  name,
+		Start: start,
+		End:   end,
+	})
+	d.Normalize()
+	d.Rev++
+	for _, s := range d.Spans {
+		if s.Type == event.SpanScene && s.Start == start && s.End == end {
+			return s, nil
+		}
+	}
+	return SpanItem{}, ErrSpanNotFound
+}
+
+func (d *Doc) sceneOverlaps(start, end time.Duration) bool {
+	for _, s := range d.Spans {
+		if s.Type == event.SpanScene && start < s.End && end > s.Start {
+			return true
+		}
+	}
+	return false
+}
+
+func validateSpanName(name string) error {
 	if len(name) > event.MaxSpanName {
 		return fmt.Errorf("%w: %d bytes, max %d", ErrInvalidName, len(name), event.MaxSpanName)
 	}
 	if !utf8.ValidString(name) {
 		return fmt.Errorf("%w: invalid UTF-8", ErrInvalidName)
+	}
+	return nil
+}
+
+// Rename updates the name of the span with the given ID after validating UTF-8
+// and event.MaxSpanName.
+func (d *Doc) Rename(id uint64, name string) error {
+	if err := validateSpanName(name); err != nil {
+		return err
 	}
 	for i := range d.Spans {
 		if d.Spans[i].ID == id {

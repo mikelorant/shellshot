@@ -122,6 +122,7 @@ const (
 	BtnHideSel
 	BtnUnhide
 	BtnSplit
+	BtnAddScene
 	BtnToggleList
 )
 
@@ -152,6 +153,8 @@ func (b ButtonID) String() string {
 		return "unhide"
 	case BtnSplit:
 		return "split"
+	case BtnAddScene:
+		return "add_scene"
 	case BtnToggleList:
 		return "toggle_list"
 	default:

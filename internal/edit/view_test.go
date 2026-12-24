@@ -128,7 +128,7 @@ func TestRenderChromeStandard120x36(t *testing.T) {
 	}
 	for _, btn := range []ButtonID{
 		BtnSave, BtnPrev, BtnStepBack, BtnPlay, BtnStepFwd, BtnNext,
-		BtnSpeed, BtnLoop, BtnShowHidden, BtnHideSel, BtnUnhide, BtnSplit,
+		BtnSpeed, BtnLoop, BtnShowHidden, BtnHideSel, BtnUnhide, BtnSplit, BtnAddScene,
 	} {
 		if !foundBtns[btn] {
 			t.Errorf("missing HitButton for %v", btn)
@@ -1195,5 +1195,57 @@ func TestRenderTransportToggleWidthsStable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRenderAddSceneButtonPromptAndHelp(t *testing.T) {
+	doc := sampleDoc()
+
+	// At MinStandardCols (100×30, SpansPanel innerW=28), all 4 footer pills including
+	// BtnAddScene must fit completely inside SpansPanel.
+	layout := ComputeLayout(MinStandardCols, MinStandardRows, false)
+	st := sampleState(doc)
+	st.Selection = Selection{HasSel: true, SelStart: 2 * time.Second, SelEnd: 5 * time.Second}
+	_, hits := RenderChrome(layout, st)
+
+	foundAdd := false
+	innerRight := layout.SpansPanel.X + layout.SpansPanel.W - 1
+	for _, hr := range hits {
+		if hr.Kind == HitButton && hr.Button == BtnAddScene {
+			foundAdd = true
+			if hr.Rect.X < layout.SpansPanel.X+1 || hr.Rect.X+hr.Rect.W > innerRight {
+				t.Fatalf("BtnAddScene rect %+v exceeds SpansPanel inner bounds [%d, %d)",
+					hr.Rect, layout.SpansPanel.X+1, innerRight)
+			}
+		}
+	}
+	if !foundAdd {
+		t.Fatal("expected BtnAddScene HitRegion in SpansPanel footer at 100×30")
+	}
+
+	// Prompt in create mode renders New scene status bar and Create scene footer.
+	stdLayout := ComputeLayout(120, 36, false)
+	st.RenamePrompt = RenamePrompt{
+		Active: true,
+		Create: true,
+		Start:  2 * time.Second,
+		End:    5 * time.Second,
+		Input:  "outro",
+	}
+	frame, _ := RenderChrome(stdLayout, st)
+	plain := ansi.Strip(frame)
+	for _, want := range []string{"New scene: outro", "Create scene", "Cancel"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("create prompt render missing %q", want)
+		}
+	}
+
+	// Help modal lists 'a add scene'.
+	st.RenamePrompt = RenamePrompt{}
+	st.HelpOpen = true
+	helpFrame, _ := RenderChrome(stdLayout, st)
+	helpPlain := ansi.Strip(helpFrame)
+	if !strings.Contains(helpPlain, "a add scene") {
+		t.Errorf("help modal missing %q", "a add scene")
 	}
 }

@@ -555,12 +555,46 @@ func (e *Editor) handleQuitPromptKey(ev InputEvent) {
 
 func (e *Editor) handleRenamePromptKey(ev InputEvent) {
 	switch ev.Key {
+	case KeyCtrlC:
+		e.renamePrompt = RenamePrompt{}
+		e.requestQuit()
 	case KeyEsc:
+		create := e.renamePrompt.Create
 		e.renamePrompt = RenamePrompt{}
-		e.statusToast = "Rename cancelled"
+		if create {
+			e.statusToast = "Add scene cancelled"
+		} else {
+			e.statusToast = "Rename cancelled"
+		}
 	case KeyEnter:
-		name := e.renamePrompt.Input
+		p := e.renamePrompt
 		e.renamePrompt = RenamePrompt{}
+		if p.Create {
+			name := strings.TrimSpace(p.Input)
+			before := e.doc.Snapshot()
+			beforeRev := e.doc.Rev
+			created, err := e.doc.AddScene(p.Start, p.End, name)
+			if err != nil {
+				e.statusToast = fmt.Sprintf("Add scene failed: %v", err)
+				return
+			}
+			// Let History.Commit own the revision bump so Undo restores BeforeRev
+			// (including clean Dirty() state when undoing back to SavedRev).
+			e.doc.Rev = beforeRev
+			e.markActive = false
+			e.sel = Selection{}
+			for i, s := range e.doc.Spans {
+				if s.ID == created.ID {
+					e.selectedSpan = i
+					break
+				}
+			}
+			if e.hist.Commit(e.doc, fmt.Sprintf("add scene %q", created.Name), before) {
+				e.statusToast = fmt.Sprintf("Added scene %s", created.Name)
+			}
+			return
+		}
+		name := p.Input
 		if e.selectedSpan < 0 || e.selectedSpan >= len(e.doc.Spans) {
 			return
 		}
@@ -629,6 +663,8 @@ func (e *Editor) handleRune(ev InputEvent) {
 		e.splitAtPlayhead()
 	case 'r':
 		e.openRenamePrompt()
+	case 'a':
+		e.openAddScenePrompt()
 	case 'q':
 		e.requestQuit()
 	case '?':
@@ -874,6 +910,8 @@ func (e *Editor) fireButton(btn ButtonID) {
 		e.unhideActive()
 	case BtnSplit:
 		e.splitAtPlayhead()
+	case BtnAddScene:
+		e.openAddScenePrompt()
 	case BtnToggleList:
 		e.toggleSpansFocus()
 	}
@@ -1177,6 +1215,30 @@ func (e *Editor) openRenamePrompt() {
 	e.renamePrompt = RenamePrompt{
 		Active: true,
 		Input:  e.doc.Spans[e.selectedSpan].Name,
+	}
+}
+
+func (e *Editor) openAddScenePrompt() {
+	if !e.sel.HasSel {
+		e.statusToast = "Select a range first to add a scene"
+		return
+	}
+	lo, hi := e.sel.Normalized()
+	lo = clampDuration(lo, 0, e.doc.Duration)
+	hi = clampDuration(hi, 0, e.doc.Duration)
+	if hi <= lo {
+		e.statusToast = "Select a range first to add a scene"
+		return
+	}
+	if e.doc.sceneOverlaps(lo, hi) {
+		e.statusToast = "Selection overlaps an existing scene"
+		return
+	}
+	e.renamePrompt = RenamePrompt{
+		Active: true,
+		Create: true,
+		Start:  lo,
+		End:    hi,
 	}
 }
 

@@ -595,3 +595,119 @@ func TestKeptDurationCombinedTrimAndHidden(t *testing.T) {
 		})
 	}
 }
+
+func TestAddScene(t *testing.T) {
+	t.Parallel()
+
+	t.Run("valid non-overlapping enclosing hidden and undo/redo", func(t *testing.T) {
+		t.Parallel()
+		d := NewDoc(12*time.Second, nil, Trim{}, []spans.Span{
+			{ID: 1, Type: event.SpanScene, Name: "intro", Start: 0, End: 3 * time.Second},
+			{ID: 2, Type: event.SpanHidden, Name: "secret", Start: 5 * time.Second, End: 7 * time.Second},
+			{ID: 3, Type: event.SpanScene, Name: "outro", Start: 9 * time.Second, End: 12 * time.Second},
+		})
+		h := NewHistory(16)
+		before := d.Snapshot()
+
+		// Adjacent boundary [3s, 9s] touches intro end and outro start without overlap.
+		got, err := d.AddScene(3*time.Second, 9*time.Second, "  demo  ")
+		if err != nil {
+			t.Fatalf("AddScene: %v", err)
+		}
+		if got.Type != event.SpanScene || got.Name != "demo" || got.Start != 3*time.Second || got.End != 9*time.Second || got.ID == 0 {
+			t.Fatalf("AddScene returned unexpected span: %+v", got)
+		}
+		if d.Rev != 1 || !d.Dirty() {
+			t.Fatalf("expected Rev=1 and Dirty()=true after AddScene, got Rev=%d Dirty=%v", d.Rev, d.Dirty())
+		}
+
+		// Verify all span IDs are unique and positive, and the enclosed hidden span is linked.
+		seenIDs := make(map[uint64]bool, len(d.Spans))
+		var hidden SpanItem
+		for _, s := range d.Spans {
+			if s.ID == 0 || seenIDs[s.ID] {
+				t.Fatalf("invalid or duplicate span ID in %+v", d.Spans)
+			}
+			seenIDs[s.ID] = true
+			if s.Type == event.SpanHidden {
+				hidden = s
+			}
+		}
+		if hidden.Parent != got.ID {
+			t.Fatalf("expected hidden span parent=%d, got %+v", got.ID, hidden)
+		}
+
+		// Undo/redo snapshot round-trip.
+		if !h.Commit(d, "add scene", before) {
+			t.Fatal("expected History.Commit to record AddScene")
+		}
+		after := d.Snapshot()
+		if _, ok := h.Undo(d); !ok {
+			t.Fatal("expected Undo to succeed")
+		}
+		if !d.Snapshot().Equal(before) {
+			t.Fatalf("after Undo got %+v, want %+v", d.Snapshot(), before)
+		}
+		if _, ok := h.Redo(d); !ok {
+			t.Fatal("expected Redo to succeed")
+		}
+		if !d.Snapshot().Equal(after) {
+			t.Fatalf("after Redo got %+v, want %+v", d.Snapshot(), after)
+		}
+	})
+
+	t.Run("clamps end past duration", func(t *testing.T) {
+		t.Parallel()
+		d := NewDoc(10*time.Second, nil, Trim{}, nil)
+		got, err := d.AddScene(6*time.Second, 20*time.Second, "tail")
+		if err != nil {
+			t.Fatalf("AddScene: %v", err)
+		}
+		if got.Start != 6*time.Second || got.End != 10*time.Second {
+			t.Fatalf("got [%v, %v], want [6s, 10s]", got.Start, got.End)
+		}
+	})
+
+	t.Run("validation errors", func(t *testing.T) {
+		t.Parallel()
+		d := NewDoc(10*time.Second, nil, Trim{}, []spans.Span{
+			{ID: 1, Type: event.SpanScene, Name: "existing", Start: 2 * time.Second, End: 6 * time.Second},
+		})
+		cases := []struct {
+			name    string
+			start   time.Duration
+			end     time.Duration
+			scName  string
+			wantErr error
+		}{
+			{"negative start", -time.Second, time.Second, "a", ErrEmptyRange},
+			{"equal bounds", time.Second, time.Second, "a", ErrEmptyRange},
+			{"reversed bounds", 5 * time.Second, 2 * time.Second, "a", ErrEmptyRange},
+			{"beyond duration", 12 * time.Second, 15 * time.Second, "a", ErrEmptyRange},
+			{"empty name", 6 * time.Second, 8 * time.Second, "", ErrInvalidName},
+			{"whitespace name", 6 * time.Second, 8 * time.Second, "   \t ", ErrInvalidName},
+			{"too long name", 6 * time.Second, 8 * time.Second, strings.Repeat("n", event.MaxSpanName+1), ErrInvalidName},
+			{"invalid utf8", 6 * time.Second, 8 * time.Second, string([]byte{0xff, 0xfe}), ErrInvalidName},
+			{"overlap partial left", 1 * time.Second, 3 * time.Second, "a", ErrSceneOverlap},
+			{"overlap partial right", 5 * time.Second, 7 * time.Second, "a", ErrSceneOverlap},
+			{"overlap inside", 3 * time.Second, 5 * time.Second, "a", ErrSceneOverlap},
+			{"overlap enclosing", 1 * time.Second, 8 * time.Second, "a", ErrSceneOverlap},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				dd := NewDoc(d.Duration, nil, d.Trim, []spans.Span{
+					{ID: 1, Type: event.SpanScene, Name: "existing", Start: 2 * time.Second, End: 6 * time.Second},
+				})
+				before := dd.Snapshot()
+				beforeRev := dd.Rev
+				if _, err := dd.AddScene(tc.start, tc.end, tc.scName); !errors.Is(err, tc.wantErr) {
+					t.Errorf("AddScene(%v, %v, %q) err = %v, want %v", tc.start, tc.end, tc.scName, err, tc.wantErr)
+				}
+				if !dd.Snapshot().Equal(before) || dd.Rev != beforeRev {
+					t.Errorf("failed AddScene mutated Doc state")
+				}
+			})
+		}
+	})
+}

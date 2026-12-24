@@ -91,9 +91,12 @@ func (s Selection) Normalized() (lo, hi time.Duration) {
 	return s.SelEnd, s.SelStart
 }
 
-// RenamePrompt holds state for the inline span-rename bar prompt.
+// RenamePrompt holds state for the inline span-rename or add-scene bar prompt.
 type RenamePrompt struct {
 	Active bool
+	Create bool
+	Start  time.Duration
+	End    time.Duration
 	Input  string
 }
 
@@ -1583,14 +1586,44 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 		if st.HoverButton == BtnSplit {
 			splitStyle = bgPillHover + ansiBold + fgWhite
 		}
+		addStyle := bgPill + fgText
+		if st.Selection.HasSel {
+			addStyle = bgPillBlue + ansiBold + fgBlue
+		}
+		if st.HoverButton == BtnAddScene {
+			addStyle = bgPillHover + ansiBold + fgWhite
+		}
 		pills := []panelPill{
 			{BtnHideSel, " Hide ", hideStyle},
 			{BtnUnhide, " Unhide ", unhideStyle},
 			{BtnSplit, " Split ", splitStyle},
+			{BtnAddScene, " Add ", addStyle},
+		}
+
+		// Keep padded labels when they fit; tighten to compact labels on narrow
+		// sidebars (e.g. 100×30 where innerW == 28) so all four pills stay visible.
+		const gap = 1
+		totalPillsWidth := func(ps []panelPill) int {
+			w := 0
+			for _, pl := range ps {
+				w += ansi.StringWidth(pl.label)
+			}
+			if len(ps) > 1 {
+				w += gap * (len(ps) - 1)
+			}
+			return w
+		}
+		if totalPillsWidth(pills) > innerW {
+			pills = []panelPill{
+				{BtnHideSel, "Hide", hideStyle},
+				{BtnUnhide, "Unhide", unhideStyle},
+				{BtnSplit, "Split", splitStyle},
+				{BtnAddScene, "Add", addStyle},
+			}
 		}
 
 		px := innerX + 1
-		if innerW < 25 {
+		if innerW < 25 || totalPillsWidth(pills)+1 > innerW {
 			px = innerX
 		}
 		for _, pl := range pills {
@@ -1607,7 +1640,7 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 				SpanIdx:  -1,
 				Priority: hitPriorityButton,
 			})
-			px += pw + 1
+			px += pw + gap
 		}
 	}
 }
@@ -1632,6 +1665,11 @@ func renderFooter(b *strings.Builder, layout Layout, st ViewState) {
 			{"s", "Save & quit", false},
 			{"d", "Discard & quit", false},
 			{"Esc/c", "Cancel", false},
+		}
+	case st.RenamePrompt.Active && st.RenamePrompt.Create:
+		pairs = []hintPair{
+			{"Enter", "Create scene", false},
+			{"Esc", "Cancel", false},
 		}
 	case st.RenamePrompt.Active:
 		pairs = []hintPair{
@@ -1719,6 +1757,11 @@ func renderStatus(b *strings.Builder, layout Layout, st ViewState) {
 		msg := " Unsaved changes — [s] Save & quit  [d] Discard & quit  [Esc/c] Cancel"
 		moveTo(b, r.X, r.Y)
 		b.WriteString(bgWarn + ansiBold + fgYellow + fitPlain(msg, r.W) + ansiReset)
+	case st.RenamePrompt.Active && st.RenamePrompt.Create:
+		fillRow(b, r.X, r.Y, r.W, bgPillBlue)
+		msg := fmt.Sprintf(" New scene: %s█  [Enter] Create  [Esc] Cancel", st.RenamePrompt.Input)
+		moveTo(b, r.X, r.Y)
+		b.WriteString(bgPillBlue + ansiBold + fgBright + fitPlain(msg, r.W) + ansiReset)
 	case st.RenamePrompt.Active:
 		fillRow(b, r.X, r.Y, r.W, bgPillBlue)
 		msg := fmt.Sprintf(" Rename span: %s█  [Enter] Apply  [Esc] Cancel", st.RenamePrompt.Input)
@@ -1749,7 +1792,7 @@ func renderHelpModal(b *strings.Builder, layout Layout) {
 	rows := []helpRow{
 		{"Playback", "Space play/pause  ,/. step  ←/→ scrub  Home/End trim"},
 		{"Trim    ", "[ / ] set in/out  { / } clear  p / n jump boundary"},
-		{"Edit    ", "h hide sel  u unhide  x split  r rename  m mark sel"},
+		{"Edit    ", "h hide sel  u unhide  x split  r rename  a add scene  m mark sel"},
 		{"Options ", "s speed  o loop  v show hidden  +/- zoom  0 reset"},
 		{"List    ", "Tab / L toggle spans  ↑/↓ or j/k select span"},
 		{"History ", "^Z undo  ^Y redo  ^S save  q quit"},

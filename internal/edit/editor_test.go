@@ -900,3 +900,88 @@ func TestEditorCtrlCClosesModalAndMarksDirty(t *testing.T) {
 		t.Fatal("expected kittyDirty=true after closing infoOpen via Ctrl+C")
 	}
 }
+
+func TestEditorAddSceneFlow(t *testing.T) {
+	t.Parallel()
+	ed, _ := newTestEditor(t, Options{FPS: 10})
+	ed.doc.Spans = []SpanItem{
+		{ID: 1, Type: event.SpanScene, Name: "setup", Start: 0, End: 4 * time.Second},
+	}
+	ed.doc.Normalize()
+	ed.selectedSpan = 0
+	ed.doc.MarkSaved()
+	_ = ed.Render()
+
+	// Pressing 'a' without a selection shows a toast and does not open the prompt.
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'a'})
+	if ed.renamePrompt.Active {
+		t.Fatal("expected prompt inactive when pressing 'a' without selection")
+	}
+	if ed.StatusToast() != "Select a range first to add a scene" {
+		t.Fatalf("toast = %q, want %q", ed.StatusToast(), "Select a range first to add a scene")
+	}
+
+	// Overlapping selection shows immediate feedback before typing a name.
+	ed.sel = Selection{HasSel: true, SelStart: 2 * time.Second, SelEnd: 6 * time.Second}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'a'})
+	if ed.renamePrompt.Active {
+		t.Fatal("expected prompt inactive for overlapping selection")
+	}
+	if !strings.Contains(ed.StatusToast(), "overlaps") {
+		t.Fatalf("expected overlap toast, got %q", ed.StatusToast())
+	}
+
+	// Valid non-overlapping selection opens create prompt via 'a'; Esc cancels without mutation.
+	ed.sel = Selection{HasSel: true, SelStart: 5 * time.Second, SelEnd: 8 * time.Second}
+	ed.markActive = true
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'a'})
+	if !ed.renamePrompt.Active || !ed.renamePrompt.Create {
+		t.Fatalf("expected create prompt active, got %+v", ed.renamePrompt)
+	}
+	for _, r := range "temp" {
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: r})
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyEsc})
+	if ed.renamePrompt.Active {
+		t.Fatal("expected Esc to close prompt")
+	}
+	if len(ed.doc.Spans) != 1 || ed.doc.Dirty() {
+		t.Fatalf("expected Esc cancel to leave doc unchanged, spans=%d dirty=%v", len(ed.doc.Spans), ed.doc.Dirty())
+	}
+
+	// Re-open via clicking BtnAddScene pill, type name with whitespace, Enter commits.
+	_ = ed.Render()
+	addBtn := findHit(t, ed, func(r HitRegion) bool { return r.Kind == HitButton && r.Button == BtnAddScene })
+	ed.HandleMouse(MouseEvent{X: addBtn.Rect.X, Y: addBtn.Rect.Y, Button: MouseButtonLeft, Action: MousePress})
+	if !ed.renamePrompt.Active || !ed.renamePrompt.Create {
+		t.Fatalf("expected BtnAddScene click to open create prompt, got %+v", ed.renamePrompt)
+	}
+	for _, r := range "  demo  " {
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: r})
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyEnter})
+	if ed.renamePrompt.Active {
+		t.Fatal("expected Enter to close prompt")
+	}
+	if len(ed.doc.Spans) != 2 {
+		t.Fatalf("expected 2 spans after adding scene, got %+v", ed.doc.Spans)
+	}
+	if ed.selectedSpan != 1 || ed.doc.Spans[1].Name != "demo" || ed.doc.Spans[1].Type != event.SpanScene {
+		t.Fatalf("expected new scene selected at index 1, got sel=%d spans=%+v", ed.selectedSpan, ed.doc.Spans)
+	}
+	if ed.sel.HasSel || ed.markActive {
+		t.Fatalf("expected selection cleared after add, got sel=%+v markActive=%v", ed.sel, ed.markActive)
+	}
+	if ed.StatusToast() != "Added scene demo" {
+		t.Fatalf("toast = %q, want %q", ed.StatusToast(), "Added scene demo")
+	}
+	if !ed.hist.CanUndo() || !ed.doc.Dirty() {
+		t.Fatalf("expected undo available and doc dirty, canUndo=%v dirty=%v", ed.hist.CanUndo(), ed.doc.Dirty())
+	}
+
+	// Undo restores doc back to clean SavedRev state.
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyCtrlZ})
+	if len(ed.doc.Spans) != 1 || ed.doc.Dirty() {
+		t.Fatalf("expected Undo to restore 1 clean span, spans=%d dirty=%v", len(ed.doc.Spans), ed.doc.Dirty())
+	}
+}
