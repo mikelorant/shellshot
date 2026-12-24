@@ -383,7 +383,56 @@ func TestInfoWithoutSpansHasNoSpanLines(t *testing.T) {
 	t.Parallel()
 	data, _ := infoFixture(t)
 	_, stdout, _ := runInfoCmd(t, writeFile(t, "demo.shot", data))
-	if strings.Contains(stdout, "scenes") || strings.Contains(stdout, "hidden") {
-		t.Errorf("unexpected span lines:\n%s", stdout)
+	if strings.Contains(stdout, "scenes") || strings.Contains(stdout, "hidden") || strings.Contains(stdout, "\ntrim ") {
+		t.Errorf("unexpected span or trim lines:\n%s", stdout)
+	}
+}
+
+func TestInfoReportsTrimMeta(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		meta     map[string]string
+		wantLine string
+	}{
+		{
+			name:     "both bounds",
+			meta:     head.SetTrimMeta(nil, 200*time.Millisecond, 1500*time.Millisecond),
+			wantLine: "trim          0.2s .. 1.5s (kept 1.3s)\n",
+		},
+		{
+			name:     "in only",
+			meta:     head.SetTrimMeta(nil, 500*time.Millisecond, 0),
+			wantLine: "trim          0.5s .. 2.0s (kept 1.5s)\n",
+		},
+		{
+			name:     "out only",
+			meta:     head.SetTrimMeta(nil, 0, 1200*time.Millisecond),
+			wantLine: "trim          0.0s .. 1.2s (kept 1.2s)\n",
+		},
+		{
+			name:     "malformed ignored",
+			meta:     map[string]string{head.MetaTrimInKey: "bad", head.MetaTrimOutKey: "-1"},
+			wantLine: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := buildRecording(t, infoFixtureHead(), bin.WriterOptions{Meta: tt.meta}, func(w *bin.Writer, _ *bytes.Buffer) {
+				must(t, w.Output(100*time.Millisecond, []byte("hello")))
+				must(t, w.Exit(2*time.Second, 0))
+			})
+			code, stdout, stderr := runInfoCmd(t, writeFile(t, "trimmed.shot", data))
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit %d, stderr %q", code, stderr)
+			}
+			if tt.wantLine == "" {
+				if strings.Contains(stdout, "\ntrim ") {
+					t.Errorf("unexpected trim line:\n%s", stdout)
+				}
+			} else if !strings.Contains(stdout, tt.wantLine) {
+				t.Errorf("info output lacks %q:\n%s", tt.wantLine, stdout)
+			}
+		})
 	}
 }

@@ -155,6 +155,11 @@ func writeInfo(w io.Writer, path string, r *bin.Reader, st recordingStats, found
 	line("size", "%dx%d", h.Cols, h.Rows)
 	line("started", "%s", startedText(h))
 	line("duration", "%s", st.last)
+	if trimIn, trimOut := head.ParseTrimMeta(r.Meta()); trimIn > 0 || trimOut > 0 {
+		if tt := trimText(trimIn, trimOut, st.last); tt != "" {
+			line("trim", "%s", tt)
+		}
+	}
 	line("recorder", "%s", orDash(h.Recorder))
 	line("engine", "%s", engineText(h.Engine))
 	line("command", "%s", orDash(strings.Join(h.Argv, " ")))
@@ -252,6 +257,21 @@ func clockText(d time.Duration) string {
 
 // secondsText formats d as seconds with one decimal.
 func secondsText(d time.Duration) string { return fmt.Sprintf("%.1fs", d.Seconds()) }
+
+func trimText(in, out, dur time.Duration) string {
+	if (in == 0 && out == 0) || dur <= 0 {
+		return ""
+	}
+	effIn := min(max(in, 0), dur)
+	effOut := dur
+	if out > 0 && out < dur {
+		effOut = out
+	}
+	if effIn >= effOut || (effIn == 0 && effOut == dur) {
+		return ""
+	}
+	return fmt.Sprintf("%s .. %s (kept %s)", secondsText(effIn), secondsText(effOut), secondsText(effOut-effIn))
+}
 
 func hintsText(h event.SpanHints) string {
 	var parts []string

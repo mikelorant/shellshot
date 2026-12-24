@@ -533,3 +533,52 @@ func TestExportSceneIdleAndHoldOverrides(t *testing.T) {
 	overrideHold, _ := exportSpans(t, in, "--scene", "demo", "--hold", "1s")
 	checkDelays(t, overrideHold, 25, 50, 1050)
 }
+
+func TestExportRespectsDedicatedTrimMetadata(t *testing.T) {
+	t.Parallel()
+	// t=100 "a" | trim-in=200 | 300 "b" | 400..600 hidden "c" | 700 "d" | trim-out=800 | 900 "Z" | exit 1000
+	data := buildRecording(t, head.Head{Cols: 10, Rows: 2}, bin.WriterOptions{
+		Meta: head.SetTrimMeta(nil, ms(200), ms(800)),
+	}, func(w *bin.Writer, _ *bytes.Buffer) {
+		out(t, w, 100, "a")
+		out(t, w, 300, "b")
+		span(t, w, 400, spanBegin(1, event.SpanHidden, 0, "", event.SpanHints{}))
+		out(t, w, 500, "c")
+		span(t, w, 600, spanEnd(1))
+		out(t, w, 700, "d")
+		out(t, w, 900, "Z")
+		must(t, w.Exit(ms(1000), 0))
+	})
+	in := writeFile(t, "trimmed.shot", data)
+
+	// Default export: skips [0, 200), hidden [400, 600), and [800, end].
+	// Kept screens: 200 "a" (100ms), 300 "ab" (100ms), 600 "abc" (100ms), 700 "abcd" (100ms + 2s hold = 2100ms).
+	def, _ := exportSpans(t, in)
+	checkDelays(t, def, 100, 100, 100, 2100)
+
+	// --show-hidden reveals hidden [400, 600) while keeping trim [0, 200) and [800, end].
+	// Kept screens: 200 "a" (100ms), 300 "ab" (200ms), 500 "abc" (200ms), 700 "abcd" (100ms + 2s hold = 2100ms).
+	shown, _ := exportSpans(t, in, "--show-hidden")
+	checkDelays(t, shown, 100, 200, 200, 2100)
+
+	// Even with --no-hints --show-hidden, trim remains applied (total 600ms + 2s hold).
+	both, _ := exportSpans(t, in, "--no-hints", "--show-hidden")
+	checkDelays(t, both, 100, 200, 200, 2100)
+
+	// The trimmed-out "Z" frame must not appear in the final frame of any export.
+	noTrimData := buildRecording(t, head.Head{Cols: 10, Rows: 2}, bin.WriterOptions{}, func(w *bin.Writer, _ *bytes.Buffer) {
+		out(t, w, 100, "a")
+		out(t, w, 300, "b")
+		out(t, w, 500, "c")
+		out(t, w, 700, "d")
+		out(t, w, 900, "Z")
+		must(t, w.Exit(ms(1000), 0))
+	})
+	full, _ := exportSpans(t, writeFile(t, "full.shot", noTrimData))
+	if samePixels(compose(t, def, len(def.Frames)-1), compose(t, full, len(full.Frames)-1)) {
+		t.Error("trimmed export leaked the trimmed-out final frame")
+	}
+	if !samePixels(compose(t, def, len(def.Frames)-1), compose(t, full, len(full.Frames)-2)) {
+		t.Error("trimmed export final frame does not match screen before TrimOut")
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/mikelorant/shellshot/internal/export/spanplan"
 	"github.com/mikelorant/shellshot/internal/recording/bin"
 	"github.com/mikelorant/shellshot/internal/recording/bin/event"
+	"github.com/mikelorant/shellshot/internal/recording/bin/head"
 	"github.com/mikelorant/shellshot/internal/replay"
 )
 
@@ -322,5 +323,70 @@ func TestReplaySceneWaits(t *testing.T) {
 		if !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: waits = %v, want %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+func trimmedSpanRecording(t *testing.T) string {
+	t.Helper()
+	// t=100 "a" | trim-in=200 | 300 "b" | 400..700 hidden "SECRET"+erase | 800 "c" | trim-out=900 | 1000 "TAIL" | exit 1100
+	data := buildRecording(t, head.Head{Cols: 10, Rows: 2}, bin.WriterOptions{
+		Meta: head.SetTrimMeta(nil, ms(200), ms(900)),
+	}, func(w *bin.Writer, _ *bytes.Buffer) {
+		out(t, w, 100, "a")
+		out(t, w, 300, "b")
+		span(t, w, 400, spanBegin(1, event.SpanHidden, 0, "", event.SpanHints{}))
+		out(t, w, 500, "SECRET")
+		out(t, w, 600, "\x1b[6D\x1b[K")
+		span(t, w, 700, spanEnd(1))
+		out(t, w, 800, "c")
+		out(t, w, 1000, "TAIL")
+		must(t, w.Exit(ms(1100), 0))
+	})
+	return writeFile(t, "trimmed.shot", data)
+}
+
+func TestReplayRespectsDedicatedTrimMetadata(t *testing.T) {
+	t.Parallel()
+	path := trimmedSpanRecording(t)
+	run := func(args ...string) string {
+		t.Helper()
+		code, stdout, stderr := runReplayCmd(t, append([]string{path, "--speed", "1000", "--fps", "10", "--clear", "--keep-leading-blank"}, args...)...)
+		if code != 0 {
+			t.Fatalf("replay %v: exit %d, stderr %q", args, code, stderr)
+		}
+		return stdout
+	}
+
+	def := run()
+	if strings.Contains(def, "SECRET") || strings.Contains(def, "TAIL") {
+		t.Errorf("default trimmed replay leaked hidden or tail text: %q", def)
+	}
+	if !strings.Contains(def, "a") || !strings.Contains(def, "b") || !strings.Contains(def, "c") {
+		t.Errorf("default trimmed replay missing kept text: %q", def)
+	}
+
+	// --show-hidden reveals SECRET but must NOT un-trim TAIL.
+	shown := run("--show-hidden")
+	if !strings.Contains(shown, "SECRET") {
+		t.Errorf("--show-hidden lacks hidden span text: %q", shown)
+	}
+	if strings.Contains(shown, "TAIL") {
+		t.Errorf("--show-hidden leaked trimmed-out TAIL text: %q", shown)
+	}
+
+	// Even with --no-hints --show-hidden, dedicated trim stays active.
+	both := run("--no-hints", "--show-hidden")
+	if !strings.Contains(both, "SECRET") {
+		t.Errorf("--no-hints --show-hidden lacks hidden span text: %q", both)
+	}
+	if strings.Contains(both, "TAIL") {
+		t.Errorf("--no-hints --show-hidden leaked trimmed-out TAIL text: %q", both)
+	}
+
+	// Wait timing skips [0, 200ms) and [900ms, end]:
+	// kept frames: 200ms "a" (100ms), 300ms "ab" (100ms+300ms hidden cut=100+100=200ms), 800ms "abc" (100ms to 900ms).
+	waits, _, _ := plannedWaits(t, path, replay.Options{}, spanplan.Options{})
+	if want := durations(100, 200, 100); !reflect.DeepEqual(waits, want) {
+		t.Errorf("trimmed waits = %v, want %v", waits, want)
 	}
 }

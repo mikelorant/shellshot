@@ -125,21 +125,23 @@ func (s *spanSource) Next() (bin.Event, error) {
 }
 
 // scanSpans reads the recording at path to its end and returns its scenes and
-// hidden spans together with the recording's tail timestamps. A torn tail is
-// not an error (the valid prefix is scanned), and neither is damage further
+// hidden spans together with the recording's tail timestamps and dedicated
+// trim metadata (shellshot.trim_in_ns / shellshot.trim_out_ns). A torn tail
+// is not an error (the valid prefix is scanned), and neither is damage further
 // in: the spans found so far are returned and the frame replay reports the
 // damage. A malformed SPAN event ends the list early: the spans found so far
 // are returned together with an error wrapping event.ErrMalformedSpan.
-func scanSpans(path string) ([]spans.Span, *spanplan.Tail, error) {
+func scanSpans(path string) ([]spans.Span, *spanplan.Tail, time.Duration, time.Duration, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, 0, err
 	}
 	defer f.Close()
 	r, err := bin.NewReader(f, bin.ReaderOptions{})
 	if err != nil {
-		return nil, nil, openError(path, err)
+		return nil, nil, 0, 0, openError(path, err)
 	}
+	trimIn, trimOut := head.ParseTrimMeta(r.Meta())
 	src := &spanSource{src: &prefixSource{r: r}}
 	found, err := spans.Scan(src)
 	var tail *spanplan.Tail
@@ -149,7 +151,22 @@ func scanSpans(path string) ([]spans.Span, *spanplan.Tail, error) {
 	} else if !errors.Is(err, event.ErrMalformedSpan) {
 		err = nil
 	}
-	return found, tail, err
+	return found, tail, trimIn, trimOut, err
+}
+
+// readTrimMeta reads only the preamble of path and parses dedicated trim bounds.
+func readTrimMeta(path string) (time.Duration, time.Duration, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer f.Close()
+	r, err := bin.NewReader(f, bin.ReaderOptions{})
+	if err != nil {
+		return 0, 0, openError(path, err)
+	}
+	in, out := head.ParseTrimMeta(r.Meta())
+	return in, out, nil
 }
 
 // openFrames opens the recording at path and returns a frame iterator over
@@ -195,18 +212,27 @@ func setSpanFlagOverrides(cmd *cobra.Command, o *spanplan.Options) {
 	o.FlagSpeed, o.FlagIdleLimit, o.FlagHold = fl.Changed("speed"), fl.Changed("idle-limit"), fl.Changed("hold")
 }
 
-// planSpans reads the scenes and hidden spans of the recording at input and
-// plans them as o asks. It does not open the recording when neither hints nor
-// hidden spans are in play, and it returns the zero plan for a recording
-// without spans. A malformed span ends the list early and is noted on stderr.
+// planSpans reads the scenes, hidden spans, and dedicated trim metadata of the
+// recording at input and plans them as o asks. Dedicated trim metadata is
+// applied even when both --no-hints and --show-hidden are set. When neither
+// hints, hidden spans, nor trim metadata are active, it returns the zero plan.
+// A malformed span ends the list early and is noted on stderr.
 func planSpans(cmd *cobra.Command, input string, o spanplan.Options) (spanplan.Plan, error) {
 	if fl := cmd.Flags().Lookup("scene"); fl != nil && fl.Changed && o.Scene == "" {
 		return spanplan.Plan{}, errors.New("--scene name must not be empty")
 	}
 	if o.IgnoreHints && o.ShowHidden && o.Scene == "" {
-		return spanplan.Plan{}, nil
+		trimIn, trimOut, err := readTrimMeta(input)
+		if err != nil {
+			return spanplan.Plan{}, err
+		}
+		if trimIn == 0 && trimOut == 0 {
+			return spanplan.Plan{}, nil
+		}
+		o.TrimIn, o.TrimOut = trimIn, trimOut
+		return spanplan.Build(nil, o)
 	}
-	found, tail, err := scanSpans(input)
+	found, tail, trimIn, trimOut, err := scanSpans(input)
 	if errors.Is(err, event.ErrMalformedSpan) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "shellshot: %v; scenes and hidden spans after it are ignored\n", err)
 		tail = nil
@@ -214,5 +240,6 @@ func planSpans(cmd *cobra.Command, input string, o spanplan.Options) (spanplan.P
 		return spanplan.Plan{}, err
 	}
 	o.Tail = tail
+	o.TrimIn, o.TrimOut = trimIn, trimOut
 	return spanplan.Build(found, o)
 }

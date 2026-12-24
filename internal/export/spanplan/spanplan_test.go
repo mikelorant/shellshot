@@ -713,3 +713,85 @@ func TestBuildSceneErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildDedicatedTrim(t *testing.T) {
+	t.Parallel()
+	tail := &Tail{HasVisible: true, LastVisible: 9 * sec, LastEvent: 10 * sec}
+	tests := []struct {
+		name     string
+		found    []spans.Span
+		opts     Options
+		wantSegs []timeline.Segment
+		wantB    []time.Duration
+	}{
+		{
+			name:  "trim in and out with no spans",
+			opts:  Options{TrimIn: 2 * sec, TrimOut: 8 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 2 * sec, Skip: true},
+				{From: 8 * sec, To: 10*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{2 * sec},
+		},
+		{
+			name:  "trim applies even with IgnoreHints and ShowHidden",
+			found: []spans.Span{scene(1, 0, 10*sec, allHints), hidden(2, 1, 3*sec, 5*sec)},
+			opts:  Options{IgnoreHints: true, ShowHidden: true, TrimIn: 2 * sec, TrimOut: 8 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 2 * sec, Skip: true},
+				{From: 8 * sec, To: 10*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{2 * sec},
+		},
+		{
+			name:  "trim overlapping hidden span merges cleanly without FlattenSegments error",
+			found: []spans.Span{hidden(1, 0, 1*sec, 3*sec), hidden(2, 0, 7*sec, 9*sec)},
+			opts:  Options{TrimIn: 2 * sec, TrimOut: 8 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 3 * sec, Skip: true},
+				{From: 7 * sec, To: 10*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{2 * sec, 3 * sec, 7 * sec},
+		},
+		{
+			name:  "trim crossing scene splits scene and drops trimmed-out hold",
+			found: []spans.Span{scene(1, 0, 10*sec, event.SpanHints{Speed: 2000, Hold: sec})},
+			opts:  Options{TrimIn: 2 * sec, TrimOut: 8 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 2 * sec, Skip: true},
+				{From: 2 * sec, To: 8 * sec, Speed: 2},
+				{From: 8 * sec, To: 10*sec + 1, Skip: true},
+			},
+			wantB: []time.Duration{2 * sec},
+		},
+		{
+			name:  "trim out at or after LastEvent skips nothing when Tail known",
+			opts:  Options{TrimIn: 1 * sec, TrimOut: 11 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 1 * sec, Skip: true},
+			},
+			wantB: []time.Duration{1 * sec},
+		},
+		{
+			name:     "inverted trim is ignored",
+			opts:     Options{TrimIn: 8 * sec, TrimOut: 2 * sec, Tail: tail},
+			wantSegs: nil,
+			wantB:    nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p, err := Build(tt.found, tt.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(p.Segments, tt.wantSegs) {
+				t.Errorf("Segments = %+v, want %+v", p.Segments, tt.wantSegs)
+			}
+			if !reflect.DeepEqual(p.Boundaries, tt.wantB) {
+				t.Errorf("Boundaries = %v, want %v", p.Boundaries, tt.wantB)
+			}
+		})
+	}
+}

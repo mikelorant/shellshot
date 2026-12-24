@@ -56,6 +56,12 @@ type Options struct {
 	// screen is not emitted as the final frame. Leave nil when the full event
 	// log is not known.
 	Tail *Tail
+	// TrimIn and TrimOut are dedicated recording trim bounds from head.Meta
+	// (shellshot.trim_in_ns / shellshot.trim_out_ns). Zero means unset.
+	// Trim is independent of IgnoreHints and ShowHidden: it always skips
+	// [0, TrimIn) and [TrimOut, end] when set.
+	TrimIn  time.Duration
+	TrimOut time.Duration
 }
 
 // Plan is the export view of a recording's spans.
@@ -126,7 +132,14 @@ func Build(found []spans.Span, o Options) (Plan, error) {
 			boundaries = append(boundaries, seg.From, seg.To)
 		}
 	}
-	return finalizePlan(ranges, boundaries, hasHidden, lastHiddenEnd, o.Tail)
+	plan, err := finalizePlan(ranges, boundaries, hasHidden, lastHiddenEnd, o.Tail)
+	if err != nil {
+		return Plan{}, err
+	}
+	if o.TrimIn > 0 || o.TrimOut > 0 {
+		plan.Segments, plan.Boundaries = applyTrim(plan.Segments, plan.Boundaries, o.TrimIn, o.TrimOut, o.Tail)
+	}
+	return plan, nil
 }
 
 func buildScene(found []spans.Span, o Options) (Plan, error) {
@@ -165,6 +178,9 @@ func buildScene(found []spans.Span, o Options) (Plan, error) {
 		return Plan{}, err
 	}
 	plan.Segments, plan.Boundaries = restrictToScene(plan.Segments, plan.Boundaries, target.Start, target.End, o.Tail)
+	if o.TrimIn > 0 || o.TrimOut > 0 {
+		plan.Segments, plan.Boundaries = applyTrim(plan.Segments, plan.Boundaries, o.TrimIn, o.TrimOut, o.Tail)
+	}
 	plan.HasScene, plan.SceneFrom, plan.SceneTo = true, target.Start, target.End
 	return plan, nil
 }
@@ -278,6 +294,119 @@ func restrictToScene(segments []timeline.Segment, boundaries []time.Duration, st
 
 func isPlainSkip(s timeline.Segment) bool {
 	return s.Skip && s.Speed == 0 && s.IdleLimit == 0 && s.Hold == 0
+}
+
+// applyTrim overlays dedicated [0, trimIn) and [trimOut, end) Skip ranges onto
+// already-flattened segments and adjusts forced frame boundaries without
+// passing overlapping ranges back through timeline.FlattenSegments.
+func applyTrim(segments []timeline.Segment, boundaries []time.Duration, trimIn, trimOut time.Duration, tail *Tail) ([]timeline.Segment, []time.Duration) {
+	if trimIn < 0 {
+		trimIn = 0
+	}
+	if trimOut < 0 {
+		trimOut = 0
+	}
+	if trimIn == 0 && trimOut == 0 {
+		return segments, boundaries
+	}
+	if trimIn > 0 && trimOut > 0 && trimIn >= trimOut {
+		return segments, boundaries
+	}
+
+	if trimIn > 0 {
+		segments = overlaySkip(segments, 0, trimIn)
+		boundaries = slices.DeleteFunc(boundaries, func(b time.Duration) bool { return b < trimIn })
+		boundaries = append(boundaries, trimIn)
+	}
+	if trimOut > 0 {
+		skipTail := true
+		trimOutEnd := time.Duration(math.MaxInt64)
+		if tail != nil {
+			if tail.LastEvent < trimOut {
+				skipTail = false
+			} else if tail.LastEvent < math.MaxInt64 {
+				trimOutEnd = tail.LastEvent + 1
+			}
+		}
+		if skipTail {
+			segments = overlaySkip(segments, trimOut, trimOutEnd)
+			boundaries = slices.DeleteFunc(boundaries, func(b time.Duration) bool { return b >= trimOut })
+		}
+	}
+	return mergeAdjacentSkips(segments), sortedUnique(boundaries)
+}
+
+// overlaySkip marks [from, to) as Skip over sorted non-overlapping segments,
+// splitting crossing segments and filling uncovered gaps. Hold on a segment
+// whose To falls inside [from, to) is dropped because that end is trimmed out.
+func overlaySkip(segments []timeline.Segment, from, to time.Duration) []timeline.Segment {
+	if from >= to {
+		return segments
+	}
+	out := make([]timeline.Segment, 0, len(segments)+1)
+	cur := from
+	for _, s := range segments {
+		if s.To <= from {
+			out = append(out, s)
+			continue
+		}
+		if s.From >= to {
+			if cur < to {
+				out = append(out, timeline.Segment{From: cur, To: to, Skip: true})
+				cur = to
+			}
+			out = append(out, s)
+			continue
+		}
+		if s.From < from {
+			out = append(out, timeline.Segment{
+				From:      s.From,
+				To:        from,
+				Speed:     s.Speed,
+				IdleLimit: s.IdleLimit,
+				Skip:      s.Skip,
+			})
+		}
+		if cur < s.From {
+			out = append(out, timeline.Segment{From: cur, To: s.From, Skip: true})
+		}
+		skipStart := max(s.From, from)
+		skipEnd := min(s.To, to)
+		if skipStart < skipEnd {
+			out = append(out, timeline.Segment{From: skipStart, To: skipEnd, Skip: true})
+			cur = skipEnd
+		}
+		if s.To > to {
+			out = append(out, timeline.Segment{
+				From:      to,
+				To:        s.To,
+				Speed:     s.Speed,
+				IdleLimit: s.IdleLimit,
+				Hold:      s.Hold,
+				Skip:      s.Skip,
+			})
+		}
+	}
+	if cur < to {
+		out = append(out, timeline.Segment{From: cur, To: to, Skip: true})
+	}
+	return out
+}
+
+func mergeAdjacentSkips(segments []timeline.Segment) []timeline.Segment {
+	if len(segments) < 2 {
+		return segments
+	}
+	out := segments[:1]
+	for _, s := range segments[1:] {
+		prev := &out[len(out)-1]
+		if prev.Skip && s.Skip && prev.Hold == 0 && s.Hold == 0 && prev.To == s.From {
+			prev.To = s.To
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // trimTrailingHidden extends the last Skip segment past tail.LastEvent (which
