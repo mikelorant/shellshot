@@ -512,7 +512,7 @@ func renderTransportStandard(b *strings.Builder, layout Layout, st ViewState, du
 		style string
 	}
 
-	playLabel := " ▶ Play "
+	playLabel := " ▶ Play  "
 	if st.Playing {
 		playLabel = " ⏸ Pause "
 	}
@@ -558,7 +558,8 @@ func renderTransportStandard(b *strings.Builder, layout Layout, st ViewState, du
 		b.WriteString(ansiReset)
 	}
 
-	// Centered group: playback buttons + timecode + active selection (if it fits).
+	// Centered group: playback buttons + timecode (Sel is placed separately in the
+	// trailing gap so toggling selection never shifts the buttons or timecode).
 	btnsW := 0
 	for i, btn := range btns {
 		btnsW += ansi.StringWidth(btn.label)
@@ -587,11 +588,6 @@ func renderTransportStandard(b *strings.Builder, layout Layout, st ViewState, du
 	avail := max(0, centerRight-centerLeft)
 
 	groupW := btnsW + 2 + tcW
-	includeSel := false
-	if selW > 0 && groupW+2+selW <= avail {
-		groupW += 2 + selW
-		includeSel = true
-	}
 
 	gx := centerLeft + max(0, (avail-groupW)/2)
 	for _, btn := range btns {
@@ -617,9 +613,12 @@ func renderTransportStandard(b *strings.Builder, layout Layout, st ViewState, du
 		moveTo(b, gx, r.Y)
 		writeSegs(b, tcSegs)
 		b.WriteString(ansiReset)
-		gx += tcW + 2
-		if includeSel && gx+selW <= centerRight {
-			moveTo(b, gx, r.Y)
+		tcEnd := gx + tcW
+		selMinX := tcEnd + 2
+		if selW > 0 && selMinX+selW <= centerRight {
+			selAvail := centerRight - selMinX
+			selX := selMinX + (selAvail-selW)/2
+			moveTo(b, selX, r.Y)
 			writeSegs(b, selSegs)
 			b.WriteString(ansiReset)
 		}

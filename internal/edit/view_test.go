@@ -1071,6 +1071,103 @@ func TestRenderChromeTransportStandardAnchors(t *testing.T) {
 	}
 }
 
+func captureTransportRow(t *testing.T, layout Layout, st ViewState, tc string) (map[ButtonID]Rect, int, string) {
+	t.Helper()
+	transportBtns := []ButtonID{BtnPrev, BtnStepBack, BtnPlay, BtnStepFwd, BtnNext}
+	out, hits := RenderChrome(layout, st)
+	btns := make(map[ButtonID]Rect, len(transportBtns))
+	for _, hr := range hits {
+		if hr.Kind == HitButton {
+			btns[hr.Button] = hr.Rect
+		}
+	}
+	grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+	row := string(grid[layout.Transport.Y])
+	tcIdx := displayCol(row, tc)
+	if tcIdx < 0 {
+		t.Fatalf("timecode %q not found on transport row %q", tc, row)
+	}
+	return btns, tcIdx, row
+}
+
+func assertTransportAligned(t *testing.T, label string, wantBtns, gotBtns map[ButtonID]Rect, wantTC, gotTC int) {
+	t.Helper()
+	for _, id := range []ButtonID{BtnPrev, BtnStepBack, BtnPlay, BtnStepFwd, BtnNext} {
+		wr, ok1 := wantBtns[id]
+		gr, ok2 := gotBtns[id]
+		if !ok1 || !ok2 {
+			t.Fatalf("%s: missing button %v (want=%v got=%v)", label, id, ok1, ok2)
+		}
+		if wr.X != gr.X || wr.W != gr.W {
+			t.Errorf("%s: button %v shifted: before=%+v after=%+v", label, id, wr, gr)
+		}
+	}
+	if wantTC != gotTC {
+		t.Errorf("%s: timecode column shifted: before=%d after=%d", label, wantTC, gotTC)
+	}
+}
+
+func TestRenderChromeTransportStablePlayToggle(t *testing.T) {
+	doc := sampleDoc()
+	tc := formatTimecode(6500*time.Millisecond) + " / " + formatTimecode(doc.Duration)
+
+	for _, mode := range []struct {
+		name   string
+		layout Layout
+	}{
+		{"standard 120x36", ComputeLayout(120, 36, false)},
+		{"compact 80x24", ComputeLayout(80, 24, false)},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			st := sampleState(doc)
+			st.Playing = false
+			pausedBtns, pausedTC, _ := captureTransportRow(t, mode.layout, st, tc)
+			st.Playing = true
+			playingBtns, playingTC, _ := captureTransportRow(t, mode.layout, st, tc)
+			assertTransportAligned(t, "Play/Pause toggle", pausedBtns, playingBtns, pausedTC, playingTC)
+		})
+	}
+}
+
+func TestRenderChromeTransportStableSelectionToggle(t *testing.T) {
+	doc := sampleDoc()
+	layout := ComputeLayout(120, 36, false)
+	tc := formatTimecode(6500*time.Millisecond) + " / " + formatTimecode(doc.Duration)
+	selText := " Sel 0:02.0–0:03.5 "
+	outText := "Out 0:13.6"
+
+	st := sampleState(doc)
+	st.Selection = Selection{}
+	noSelBtns, noSelTC, _ := captureTransportRow(t, layout, st, tc)
+
+	st = sampleState(doc)
+	selBtns, selTC, selRow := captureTransportRow(t, layout, st, tc)
+	assertTransportAligned(t, "Sel toggle", noSelBtns, selBtns, noSelTC, selTC)
+
+	selIdx := displayCol(selRow, selText)
+	if selIdx < 0 {
+		t.Fatalf("selection pill %q not found on transport row %q", selText, selRow)
+	}
+	outIdx := displayCol(selRow, outText)
+	if outIdx < 0 {
+		t.Fatalf("Out label %q not found on transport row %q", outText, selRow)
+	}
+	tcEnd := selTC + ansi.StringWidth(tc)
+	selEnd := selIdx + ansi.StringWidth(selText)
+	if selIdx < tcEnd+2 || selEnd > outIdx-2 {
+		t.Errorf("Sel pill [%d,%d) not strictly between timecode end+2 (%d) and Out-2 (%d): %q",
+			selIdx, selEnd, tcEnd+2, outIdx-2, selRow)
+	}
+}
+
+func displayCol(s, sub string) int {
+	byteIdx := strings.Index(s, sub)
+	if byteIdx < 0 {
+		return -1
+	}
+	return ansi.StringWidth(s[:byteIdx])
+}
+
 func TestFormatFileSize(t *testing.T) {
 	for _, tc := range []struct {
 		in   int64
