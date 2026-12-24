@@ -1748,3 +1748,48 @@ func TestRenderHelpModalGroupedAndResponsive(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderSpansPanelEndDotOnTrailingSpan(t *testing.T) {
+	dur := 24*time.Second + 400*time.Millisecond
+	doc := &Doc{
+		Duration: dur,
+		Spans: []SpanItem{
+			{ID: 1, Type: event.SpanScene, Name: "intro", Start: 0, End: 22 * time.Second},
+			{ID: 2, Type: event.SpanHidden, Name: "tail", Start: 22 * time.Second, End: dur},
+		},
+	}
+	st := sampleState(doc)
+	st.SelectedSpan = 0
+	st.Playhead = dur
+	_, _, _, _, spans := docSnapshot(doc)
+
+	// Height 12 forces 2-row cards where inPlayhead renders the green "● " dot.
+	layout := Layout{SpansPanel: Rect{X: 0, Y: 0, W: 38, H: 12}, Cols: 38, Rows: 12}
+	var b strings.Builder
+	var hits HitMap
+	renderSpansPanel(&b, layout, st, spans, &hits)
+	grid := renderVirtualGrid(b.String(), layout.Cols, layout.Rows, ' ')
+
+	var introRow, tailRow string
+	for y := 0; y < layout.Rows; y++ {
+		line := string(grid[y])
+		if strings.Contains(line, "intro") {
+			introRow = line
+		}
+		if strings.Contains(line, "tail") {
+			tailRow = line
+		}
+	}
+	if !strings.Contains(introRow, "● ACTIVE") {
+		t.Fatalf("expected selected intro card to show ACTIVE badge, got %q", introRow)
+	}
+	if !strings.Contains(tailRow, "● ") {
+		t.Fatalf("expected trailing span ending at dur to show playhead dot when Playhead==dur, got %q", tailRow)
+	}
+	if strings.Contains(tailRow, "● ACTIVE") {
+		t.Fatalf("unselected trailing span must not show ACTIVE badge, got %q", tailRow)
+	}
+	if !strings.Contains(b.String(), fgGreen+"● ") {
+		t.Fatalf("expected green playhead dot on trailing span ending at dur")
+	}
+}

@@ -1325,3 +1325,152 @@ func TestEditorResizeClearsScreenAndPreviewInnerBeforeKitty(t *testing.T) {
 		t.Fatal("unexpected \\x1b[2J on non-resize Render")
 	}
 }
+
+func TestEditorPlaybackTrailingHiddenSpan(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stops before trailing hidden span when showHidden is false", func(t *testing.T) {
+		ed, idx := newTestEditor(t, Options{FPS: 10})
+		dur := ed.Doc().Duration
+		tailStart := dur - 2*time.Second
+		if err := ed.Doc().HideRange(tailStart, dur); err != nil {
+			t.Fatalf("HideRange: %v", err)
+		}
+
+		wantEnd := tailStart - 1
+		ed.setPlayhead(tailStart-50*time.Millisecond, false)
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ' '})
+		ed.Tick(100 * time.Millisecond)
+
+		if ed.Playing() {
+			t.Fatal("expected playback to stop before trailing hidden span")
+		}
+		if ed.Playhead() != wantEnd {
+			t.Fatalf("playhead = %v, want %v", ed.Playhead(), wantEnd)
+		}
+		if !idx.IsVisible(ed.Playhead(), ed.Doc(), false) {
+			t.Fatalf("stopped playhead %v is not visible", ed.Playhead())
+		}
+
+		// Pressing Space again restarts playback from the start of the visible range.
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ' '})
+		if !ed.Playing() || ed.Playhead() != 0 {
+			t.Fatalf("restart: playing=%v playhead=%v, want true/0", ed.Playing(), ed.Playhead())
+		}
+	})
+
+	t.Run("loops to first visible time without entering trailing hidden span", func(t *testing.T) {
+		ed, idx := newTestEditor(t, Options{FPS: 10})
+		dur := ed.Doc().Duration
+		leadEnd := 1 * time.Second
+		tailStart := dur - 2*time.Second
+		if err := ed.Doc().HideRange(0, leadEnd); err != nil {
+			t.Fatalf("HideRange lead: %v", err)
+		}
+		if err := ed.Doc().HideRange(tailStart, dur); err != nil {
+			t.Fatalf("HideRange tail: %v", err)
+		}
+
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'o'}) // enable loop
+		ed.setPlayhead(tailStart-50*time.Millisecond, false)
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ' '})
+		ed.Tick(100 * time.Millisecond)
+
+		if !ed.Playing() {
+			t.Fatal("expected loop playback to stay playing")
+		}
+		if ed.Playhead() != leadEnd {
+			t.Fatalf("loop playhead = %v, want %v", ed.Playhead(), leadEnd)
+		}
+		if !idx.IsVisible(ed.Playhead(), ed.Doc(), false) {
+			t.Fatalf("looped playhead %v is not visible", ed.Playhead())
+		}
+	})
+
+	t.Run("plays through to duration when showHidden is true", func(t *testing.T) {
+		ed, _ := newTestEditor(t, Options{FPS: 10})
+		dur := ed.Doc().Duration
+		tailStart := dur - 2*time.Second
+		if err := ed.Doc().HideRange(tailStart, dur); err != nil {
+			t.Fatalf("HideRange: %v", err)
+		}
+
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'v'}) // showHidden = true
+		ed.setPlayhead(tailStart-50*time.Millisecond, false)
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ' '})
+		ed.Tick(100 * time.Millisecond)
+
+		if !ed.Playing() {
+			t.Fatal("expected playback to continue into trailing hidden span when showHidden=true")
+		}
+		if ed.Playhead() != tailStart+50*time.Millisecond {
+			t.Fatalf("playhead = %v, want %v", ed.Playhead(), tailStart+50*time.Millisecond)
+		}
+
+		ed.Tick(3 * time.Second)
+		if ed.Playing() || ed.Playhead() != dur {
+			t.Fatalf("at end: playing=%v playhead=%v, want false/%v", ed.Playing(), ed.Playhead(), dur)
+		}
+	})
+
+	t.Run("respects hidden tail at trimOut and exact trimOut without hidden tail", func(t *testing.T) {
+		ed, _ := newTestEditor(t, Options{FPS: 10})
+		ed.Doc().SetTrimOut(8 * time.Second)
+		if err := ed.Doc().HideRange(6*time.Second, 8*time.Second); err != nil {
+			t.Fatalf("HideRange: %v", err)
+		}
+
+		ed.setPlayhead(5950*time.Millisecond, false)
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ' '})
+		ed.Tick(100 * time.Millisecond)
+		if ed.Playing() || ed.Playhead() != 6*time.Second-1 {
+			t.Fatalf("trimmed hidden tail: playing=%v playhead=%v, want false/%v", ed.Playing(), ed.Playhead(), 6*time.Second-1)
+		}
+
+		// Remove the hidden span; playback now stops exactly at Trim.Out.
+		for i := len(ed.Doc().Spans) - 1; i >= 0; i-- {
+			if s := ed.Doc().Spans[i]; s.Type == event.SpanHidden {
+				if err := ed.Doc().Unhide(s.Start, s.End); err != nil {
+					t.Fatalf("Unhide: %v", err)
+				}
+			}
+		}
+		ed.setPlayhead(7950*time.Millisecond, false)
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ' '})
+		ed.Tick(100 * time.Millisecond)
+		if ed.Playing() || ed.Playhead() != 8*time.Second {
+			t.Fatalf("trimmed visible tail: playing=%v playhead=%v, want false/8s", ed.Playing(), ed.Playhead())
+		}
+	})
+}
+
+func TestEditorPlaybackAllHiddenStopsSafely(t *testing.T) {
+	t.Parallel()
+
+	for _, loop := range []bool{false, true} {
+		ed, _ := newTestEditor(t, Options{FPS: 10})
+		ed.Doc().SetTrimIn(2 * time.Second)
+		ed.Doc().SetTrimOut(6 * time.Second)
+		if err := ed.Doc().HideRange(2*time.Second, 6*time.Second); err != nil {
+			t.Fatalf("HideRange: %v", err)
+		}
+		ed.loop = loop
+		ed.setPlayhead(3*time.Second, false)
+
+		// togglePlay refuses to start when nothing is visible.
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ' '})
+		if ed.Playing() {
+			t.Fatalf("loop=%v: expected togglePlay not to start on all-hidden range", loop)
+		}
+
+		// Even if playing was already true, Tick stops immediately without looping.
+		ed.playing = true
+		ed.Tick(100 * time.Millisecond)
+		if ed.Playing() {
+			t.Fatalf("loop=%v: expected Tick to stop on all-hidden range", loop)
+		}
+		if ed.Playhead() != 3*time.Second {
+			t.Fatalf("loop=%v: playhead = %v, want unchanged 3s", loop, ed.Playhead())
+		}
+	}
+}

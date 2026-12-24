@@ -435,6 +435,34 @@ func (e *Editor) HandleRenderResult(res RenderResult) {
 	e.kittyDirty = true
 }
 
+// playbackBounds returns the first and last visible timestamps within
+// [trimIn, trimOut] for playback. When showHidden is false, end stops before
+// any hidden span reaching trimOut instead of landing on trimOut itself.
+// hasVisible is false when the trimmed range is empty or entirely hidden.
+func (e *Editor) playbackBounds(trimIn, trimOut time.Duration) (first, end time.Duration, hasVisible bool) {
+	if trimIn >= trimOut {
+		return 0, 0, false
+	}
+	if e.showHidden || e.idx == nil {
+		return trimIn, trimOut, true
+	}
+	first, ok := e.idx.NextVisibleTime(trimIn, e.doc, false)
+	if !ok || first > trimOut {
+		return 0, 0, false
+	}
+	last, ok := e.idx.PrevVisibleTime(trimOut, e.doc, false)
+	if !ok || last < trimIn {
+		return 0, 0, false
+	}
+	// PrevVisibleTime treats trimOut < dur as the start of an exclusive trim skip
+	// and returns trimOut-1 when no hidden span covers the tail. Keep trimOut
+	// exact in that case, and stop at last when a hidden span reaches trimOut.
+	if last < trimOut-1 {
+		return first, last, true
+	}
+	return first, trimOut, true
+}
+
 // Tick advances the playback clock by dt and flushes any throttled drag render.
 func (e *Editor) Tick(dt time.Duration) {
 	if e.pendingDragRender && e.now().Sub(e.lastRenderAt) >= dragRenderInterval {
@@ -451,27 +479,26 @@ func (e *Editor) Tick(dt time.Duration) {
 	if step <= 0 {
 		return
 	}
+	first, end, hasVisible := e.playbackBounds(trimIn, trimOut)
+	if !hasVisible {
+		e.playing = false
+		return
+	}
 	next := e.playhead + step
 	if !e.showHidden && e.idx != nil {
-		if vis, ok := e.idx.NextVisibleTime(next, e.doc, false); ok && vis <= trimOut {
+		if vis, ok := e.idx.NextVisibleTime(next, e.doc, false); ok && vis <= end {
 			next = vis
 		} else {
-			next = trimOut
+			next = end
 		}
 	}
-	if next >= trimOut {
+	if next >= end {
 		if e.loop {
-			target := trimIn
-			if !e.showHidden && e.idx != nil {
-				if vis, ok := e.idx.NextVisibleTime(trimIn, e.doc, false); ok && vis <= trimOut {
-					target = vis
-				}
-			}
-			e.setPlayhead(target, false)
+			e.setPlayhead(first, false)
 			return
 		}
 		e.playing = false
-		e.setPlayhead(trimOut, false)
+		e.setPlayhead(end, false)
 		return
 	}
 	e.setPlayhead(next, false)
@@ -1016,15 +1043,14 @@ func (e *Editor) togglePlay() {
 		e.playing = false
 		return
 	}
+	trimIn := e.doc.Trim.In
 	trimOut := e.doc.Trim.EffectiveOut(e.doc.Duration)
-	if e.playhead >= trimOut {
-		target := e.doc.Trim.In
-		if !e.showHidden && e.idx != nil {
-			if vis, ok := e.idx.NextVisibleTime(target, e.doc, false); ok && vis <= trimOut {
-				target = vis
-			}
-		}
-		e.setPlayhead(target, false)
+	first, end, hasVisible := e.playbackBounds(trimIn, trimOut)
+	if !hasVisible {
+		return
+	}
+	if e.playhead >= end {
+		e.setPlayhead(first, false)
 	}
 	e.playing = true
 }

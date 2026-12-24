@@ -386,6 +386,9 @@ func TestIndexTrailingHiddenAndEmptyTrim(t *testing.T) {
 	if got, ok := idx.NextVisibleTime(3*time.Second, doc, false); ok {
 		t.Errorf("NextVisibleTime(3s, showHidden=false) = (%v, true), want false", got)
 	}
+	if got, ok := idx.PrevVisibleTime(dur, doc, false); !ok || got != 3*time.Second-1 {
+		t.Errorf("PrevVisibleTime(dur, showHidden=false) = (%v, %v), want (%v, true)", got, ok, 3*time.Second-1)
+	}
 	if !idx.IsVisible(dur, doc, true) {
 		t.Errorf("IsVisible(dur, showHidden=true) = false, want true")
 	}

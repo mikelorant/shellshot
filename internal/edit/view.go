@@ -1402,11 +1402,16 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 			startIdx = max(0, len(spans)-visible)
 		}
 
+		var dur time.Duration
+		if st.Doc != nil {
+			dur = max(0, st.Doc.Duration)
+		}
 		rowY := innerY
 		for i := startIdx; i < len(spans) && rowY < innerY+listH; i++ {
 			s := spans[i]
 			selected := i == st.SelectedSpan
-			inPlayhead := st.Playhead >= s.Start && st.Playhead < s.End
+			inPlayhead := (st.Playhead >= s.Start && st.Playhead < s.End) ||
+				(dur > 0 && st.Playhead == dur && s.End == dur)
 			isHidden := s.Type == event.SpanHidden
 			isNested := isHidden && nested[i] && innerW >= 22
 
