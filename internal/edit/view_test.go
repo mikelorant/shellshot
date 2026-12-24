@@ -849,3 +849,72 @@ func TestRenderRulerExtremeViewEnd(t *testing.T) {
 		t.Fatalf("renderRuler width = %d, want %d", got, ruler.W)
 	}
 }
+
+func TestRenderTrackTrimHandlesHalfBlocks(t *testing.T) {
+	doc := sampleDoc()
+	st := sampleState(doc)
+	layout := ComputeLayout(120, 36, false)
+	if layout.Track.H < 3 {
+		t.Fatalf("expected multi-row track, got H=%d", layout.Track.H)
+	}
+
+	out, hits := RenderChrome(layout, st)
+	grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+
+	inCol := TimeToCol(doc.Trim.In, layout.Track, st.ViewStart, st.ViewEnd)
+	outCol := TimeToCol(doc.Trim.EffectiveOut(doc.Duration), layout.Track, st.ViewStart, st.ViewEnd)
+	playCol := TimeToCol(st.Playhead, layout.Track, st.ViewStart, st.ViewEnd)
+	if inCol == playCol || outCol == playCol || inCol == outCol {
+		t.Fatalf("expected distinct handle/playhead columns, got in=%d out=%d play=%d", inCol, outCol, playCol)
+	}
+
+	for y := layout.Track.Y; y < layout.Track.Y+layout.Track.H; y++ {
+		if got := grid[y][inCol]; got != '▐' {
+			t.Errorf("track row %d Trim In col %d = %q, want '▐'", y-layout.Track.Y, inCol, got)
+		}
+		if got := grid[y][outCol]; got != '▌' {
+			t.Errorf("track row %d Trim Out col %d = %q, want '▌'", y-layout.Track.Y, outCol, got)
+		}
+		for x := layout.Track.X; x < layout.Track.X+layout.Track.W; x++ {
+			switch grid[y][x] {
+			case '[', ']', '┌', '└', '┐', '┘':
+				t.Errorf("unexpected legacy trim handle glyph %q at track (%d,%d)", grid[y][x], x, y)
+			}
+		}
+	}
+
+	if !strings.Contains(out, bgTrimOut+fgYellow+"▐") {
+		t.Error("expected Trim In handle styled with bgTrimOut+fgYellow")
+	}
+	if !strings.Contains(out, bgTrimOut+fgYellow+"▌") {
+		t.Error("expected Trim Out handle styled with bgTrimOut+fgYellow")
+	}
+	if strings.Contains(out, bgPillYellow+ansiBold+fgYellow+"▐") || strings.Contains(out, bgPillYellow+ansiBold+fgYellow+"▌") {
+		t.Error("did not expect legacy bgPillYellow+ansiBold+fgYellow trim handle styling")
+	}
+
+	var foundIn, foundOut bool
+	for _, hr := range hits {
+		switch hr.Kind {
+		case HitTrimIn:
+			foundIn = true
+			if hr.Priority != hitPriorityTrimHandle {
+				t.Errorf("HitTrimIn priority = %d, want %d", hr.Priority, hitPriorityTrimHandle)
+			}
+			if !hr.Rect.Contains(inCol, layout.Track.Y) || hr.Rect.H != layout.Track.H {
+				t.Errorf("HitTrimIn rect %+v does not cover inCol=%d across track %+v", hr.Rect, inCol, layout.Track)
+			}
+		case HitTrimOut:
+			foundOut = true
+			if hr.Priority != hitPriorityTrimHandle {
+				t.Errorf("HitTrimOut priority = %d, want %d", hr.Priority, hitPriorityTrimHandle)
+			}
+			if !hr.Rect.Contains(outCol, layout.Track.Y) || hr.Rect.H != layout.Track.H {
+				t.Errorf("HitTrimOut rect %+v does not cover outCol=%d across track %+v", hr.Rect, outCol, layout.Track)
+			}
+		}
+	}
+	if !foundIn || !foundOut {
+		t.Fatalf("expected both HitTrimIn and HitTrimOut regions, got foundIn=%v foundOut=%v", foundIn, foundOut)
+	}
+}

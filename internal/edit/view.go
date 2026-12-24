@@ -958,25 +958,13 @@ func renderTrack(
 				continue
 			}
 
-			// Full-height yellow trim handles.
+			// Full-height half-block yellow trim handles hugging the kept region.
 			if col == inCol {
-				ch := '['
-				if track.H >= 3 && row == 0 {
-					ch = '┌'
-				} else if track.H >= 3 && row == track.H-1 {
-					ch = '└'
-				}
-				writeCell(bgPillYellow+ansiBold+fgYellow, ch)
+				writeCell(bgTrimOut+fgYellow, '▐')
 				continue
 			}
 			if col == outCol {
-				ch := ']'
-				if track.H >= 3 && row == 0 {
-					ch = '┐'
-				} else if track.H >= 3 && row == track.H-1 {
-					ch = '┘'
-				}
-				writeCell(bgPillYellow+ansiBold+fgYellow, ch)
+				writeCell(bgTrimOut+fgYellow, '▌')
 				continue
 			}
 
