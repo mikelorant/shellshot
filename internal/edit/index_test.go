@@ -1,7 +1,9 @@
 package edit
 
 import (
+	"bytes"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -393,5 +395,253 @@ func TestIndexTrailingHiddenAndEmptyTrim(t *testing.T) {
 	}
 	if _, ok := idx.PrevVisibleTime(dur, emptyTrim, true); ok {
 		t.Errorf("empty trim PrevVisibleTime returned ok=true")
+	}
+}
+
+func TestActivityBucketsFromRecording(t *testing.T) {
+	t.Parallel()
+
+	hd := head.Head{
+		Cols:   80,
+		Rows:   24,
+		TickNS: head.DefaultTickNS,
+		Flags:  head.FlagInputRecorded,
+	}
+	quiet := bytes.Repeat([]byte("a"), 10)
+	burst := bytes.Repeat([]byte("b"), 1000)
+	path := writeTestRecording(t, "activity.shot", hd, bin.WriterOptions{CoalesceTicks: 0}, 0o644, func(w *bin.Writer) {
+		// Non-KindOut events in quiet regions must not add output activity.
+		if err := w.Input(300*time.Millisecond, []byte("ignored-input")); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Output(1250*time.Millisecond, quiet); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Resize(2500*time.Millisecond, 90, 30, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Output(4300*time.Millisecond, burst); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Output(7*time.Second, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Exit(10*time.Second, 0); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	idx, err := LoadIndex(path, 30)
+	if err != nil {
+		t.Fatalf("LoadIndex() error = %v", err)
+	}
+
+	full := idx.ActivityBuckets(10, 0, 10*time.Second)
+	if len(full) != 10 {
+		t.Fatalf("len(full) = %d, want 10", len(full))
+	}
+	for i, v := range full {
+		if v < 0 || v > 1 || math.IsNaN(v) {
+			t.Errorf("full[%d] = %v, want in [0, 1]", i, v)
+		}
+	}
+	if full[4] != 1 {
+		t.Errorf("full[4] (burst) = %v, want 1", full[4])
+	}
+	wantQuiet := math.Sqrt(10.0 / 1000.0)
+	if math.Abs(full[1]-wantQuiet) > 0.05 {
+		t.Errorf("full[1] (quiet) = %v, want ~%v", full[1], wantQuiet)
+	}
+	if !(full[4] > full[1] && full[1] > 0) {
+		t.Errorf("expected burst > quiet > 0, got burst=%v quiet=%v", full[4], full[1])
+	}
+	for _, i := range []int{0, 2, 3, 5, 6, 7, 8, 9} {
+		if full[i] != 0 {
+			t.Errorf("full[%d] (silent) = %v, want 0", i, full[i])
+		}
+	}
+
+	// Zooming into the quiet segment re-normalizes against the window max.
+	zoomQuiet := idx.ActivityBuckets(10, 1*time.Second, 2*time.Second)
+	if len(zoomQuiet) != 10 {
+		t.Fatalf("len(zoomQuiet) = %d, want 10", len(zoomQuiet))
+	}
+	if zoomQuiet[2] != 1 {
+		t.Errorf("zoomQuiet[2] (1.25s) = %v, want 1 (full=%v)", zoomQuiet[2], zoomQuiet)
+	}
+	for i, v := range zoomQuiet {
+		if i != 2 && v != 0 {
+			t.Errorf("zoomQuiet[%d] = %v, want 0 (full=%v)", i, v, zoomQuiet)
+		}
+	}
+
+	// Zooming into an empty region returns a zero-filled slice (not nil).
+	zoomEmpty := idx.ActivityBuckets(5, 6*time.Second, 8*time.Second)
+	if len(zoomEmpty) != 5 {
+		t.Fatalf("len(zoomEmpty) = %d, want 5", len(zoomEmpty))
+	}
+	for i, v := range zoomEmpty {
+		if v != 0 {
+			t.Errorf("zoomEmpty[%d] = %v, want 0", i, v)
+		}
+	}
+
+	// Range extending beyond [0, duration] keeps timeline alignment.
+	wide := idx.ActivityBuckets(20, -5*time.Second, 15*time.Second)
+	if len(wide) != 20 {
+		t.Fatalf("len(wide) = %d, want 20", len(wide))
+	}
+	if wide[9] != 1 {
+		t.Errorf("wide[9] (4s..5s) = %v, want 1", wide[9])
+	}
+	if math.Abs(wide[6]-wantQuiet) > 0.05 {
+		t.Errorf("wide[6] (1s..2s) = %v, want ~%v", wide[6], wantQuiet)
+	}
+	for _, i := range []int{0, 1, 2, 3, 4, 15, 16, 17, 18, 19} {
+		if wide[i] != 0 {
+			t.Errorf("wide[%d] (outside recording) = %v, want 0", i, wide[i])
+		}
+	}
+}
+
+func TestActivityBucketsEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	var nilIdx *Index
+	if got := nilIdx.ActivityBuckets(10, 0, time.Second); got != nil {
+		t.Errorf("nil Index ActivityBuckets = %v, want nil", got)
+	}
+
+	hd := head.Head{Cols: 20, Rows: 5, TickNS: head.DefaultTickNS}
+
+	// Zero-output recording.
+	noOutPath := writeTestRecording(t, "no-out.shot", hd, bin.WriterOptions{CoalesceTicks: 0}, 0o644, func(w *bin.Writer) {
+		if err := w.Resize(100*time.Millisecond, 30, 10, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Output(200*time.Millisecond, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Exit(1*time.Second, 0); err != nil {
+			t.Fatal(err)
+		}
+	})
+	noOutIdx, err := LoadIndex(noOutPath, 30)
+	if err != nil {
+		t.Fatalf("LoadIndex(no-out) error = %v", err)
+	}
+	if got := noOutIdx.ActivityBuckets(8, 0, noOutIdx.Duration()); got != nil {
+		t.Errorf("zero-output ActivityBuckets = %v, want nil", got)
+	}
+
+	// Zero-duration recording with no output.
+	zeroDurPath := writeTestRecording(t, "zero-dur.shot", hd, bin.WriterOptions{CoalesceTicks: 0}, 0o644, func(w *bin.Writer) {
+		if err := w.Exit(0, 0); err != nil {
+			t.Fatal(err)
+		}
+	})
+	zeroDurIdx, err := LoadIndex(zeroDurPath, 30)
+	if err != nil {
+		t.Fatalf("LoadIndex(zero-dur) error = %v", err)
+	}
+	if got := zeroDurIdx.ActivityBuckets(8, 0, time.Second); got != nil {
+		t.Errorf("zero-duration ActivityBuckets = %v, want nil", got)
+	}
+
+	// Zero-duration recording with output at t=0.
+	zeroDurOutPath := writeTestRecording(t, "zero-dur-out.shot", hd, bin.WriterOptions{CoalesceTicks: 0}, 0o644, func(w *bin.Writer) {
+		if err := w.Output(0, []byte("hi")); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Exit(0, 0); err != nil {
+			t.Fatal(err)
+		}
+	})
+	zeroDurOutIdx, err := LoadIndex(zeroDurOutPath, 30)
+	if err != nil {
+		t.Fatalf("LoadIndex(zero-dur-out) error = %v", err)
+	}
+	if got := zeroDurOutIdx.ActivityBuckets(4, 0, 0); got != nil {
+		t.Errorf("zero-duration start==end ActivityBuckets = %v, want nil", got)
+	}
+	gotZeroOut := zeroDurOutIdx.ActivityBuckets(4, 0, time.Second)
+	if len(gotZeroOut) != 4 || gotZeroOut[0] != 1 || gotZeroOut[1] != 0 || gotZeroOut[2] != 0 || gotZeroOut[3] != 0 {
+		t.Errorf("zero-duration output [0, 1s] = %v, want [1 0 0 0]", gotZeroOut)
+	}
+
+	// Invalid args on a non-empty index.
+	validPath := writeTestRecording(t, "valid.shot", hd, bin.WriterOptions{CoalesceTicks: 0}, 0o644, func(w *bin.Writer) {
+		if err := w.Output(500*time.Millisecond, []byte("data")); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Exit(1*time.Second, 0); err != nil {
+			t.Fatal(err)
+		}
+	})
+	validIdx, err := LoadIndex(validPath, 30)
+	if err != nil {
+		t.Fatalf("LoadIndex(valid) error = %v", err)
+	}
+	for _, tc := range []struct {
+		name       string
+		n          int
+		start, end time.Duration
+	}{
+		{"n zero", 0, 0, time.Second},
+		{"n negative", -3, 0, time.Second},
+		{"start equals end", 4, 500 * time.Millisecond, 500 * time.Millisecond},
+		{"start after end", 4, time.Second, 0},
+	} {
+		if got := validIdx.ActivityBuckets(tc.n, tc.start, tc.end); got != nil {
+			t.Errorf("%s: got %v, want nil", tc.name, got)
+		}
+	}
+
+	// Window completely before 0 or past histogram span returns zeros.
+	for _, tc := range []struct {
+		name       string
+		start, end time.Duration
+	}{
+		{"before start", -5 * time.Second, -time.Second},
+		{"after end", 10 * time.Second, 20 * time.Second},
+	} {
+		got := validIdx.ActivityBuckets(4, tc.start, tc.end)
+		if len(got) != 4 {
+			t.Fatalf("%s: len = %d, want 4", tc.name, len(got))
+		}
+		for i, v := range got {
+			if v != 0 {
+				t.Errorf("%s: got[%d] = %v, want 0", tc.name, i, v)
+			}
+		}
+	}
+
+	// Trailing event sitting exactly on duration when bucketNS divides duration.
+	var h activityHistogram
+	const exactDur = 1024 * time.Nanosecond
+	h.add(exactDur, 42)
+	trailingIdx := &Index{duration: exactDur, activity: h}
+	// b0 == 1024ns == exactDur.
+	gotTrail := trailingIdx.ActivityBuckets(4, 0, exactDur)
+	if len(gotTrail) != 4 || gotTrail[3] != 1 || gotTrail[0] != 0 || gotTrail[1] != 0 || gotTrail[2] != 0 {
+		t.Errorf("trailing exact boundary [0, dur] = %v, want [0 0 0 1]", gotTrail)
+	}
+	gotAfterTrail := trailingIdx.ActivityBuckets(4, exactDur, 2*exactDur)
+	if len(gotAfterTrail) != 4 || gotAfterTrail[0] != 1 || gotAfterTrail[1] != 0 || gotAfterTrail[2] != 0 || gotAfterTrail[3] != 0 {
+		t.Errorf("trailing exact boundary [dur, 2*dur] = %v, want [1 0 0 0]", gotAfterTrail)
+	}
+
+	// Folding conserves byte total even up to MaxInt64 without overflow.
+	var fold activityHistogram
+	fold.add(-5, 3)
+	fold.add(0, 7)
+	fold.add(time.Second, 11)
+	fold.add(time.Duration(math.MaxInt64), 13)
+	var sum int64
+	for _, c := range fold.buckets {
+		sum += c
+	}
+	if sum != fold.total || fold.total != 34 {
+		t.Errorf("folded histogram sum=%d total=%d, want 34", sum, fold.total)
 	}
 }

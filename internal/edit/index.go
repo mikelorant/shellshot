@@ -28,7 +28,42 @@ const (
 	// memory by an Index (about 60s of distinct frames at 30fps). When a
 	// recording exceeds this limit, CacheCapped reports true.
 	maxCachedFrames = 1800
+	// activityBuckets is the fixed power-of-two bucket count for the output
+	// byte-density histogram recorded during LoadIndex.
+	activityBuckets = 512
 )
+
+// activityHistogram tracks KindOut byte counts in a fixed-size, power-of-two
+// folding histogram over [0, activityBuckets*bucketNS). Whenever an event falls
+// past the current span, adjacent bucket pairs are summed and bucketNS doubles,
+// keeping memory constant (4 KiB) and updates O(1) amortized per KindOut event.
+type activityHistogram struct {
+	buckets  [activityBuckets]int64
+	bucketNS uint64 // width of one bucket in nanoseconds; 0 means uninitialized
+	total    int64
+}
+
+func (h *activityHistogram) add(at time.Duration, n int) {
+	if n <= 0 {
+		return
+	}
+	if h.bucketNS == 0 {
+		h.bucketNS = 1
+	}
+	var ns uint64
+	if at > 0 {
+		ns = uint64(at)
+	}
+	for ns/h.bucketNS >= activityBuckets {
+		for i := range activityBuckets / 2 {
+			h.buckets[i] = h.buckets[2*i] + h.buckets[2*i+1]
+		}
+		clear(h.buckets[activityBuckets/2:])
+		h.bucketNS *= 2
+	}
+	h.buckets[ns/h.bucketNS] += int64(n)
+	h.total += int64(n)
+}
 
 // IndexedFrame pairs a recording timestamp with the terminal screen snapshot
 // active at that moment.
@@ -48,6 +83,7 @@ type Index struct {
 
 	frames      []IndexedFrame
 	duration    time.Duration
+	activity    activityHistogram
 	truncated   bool
 	cacheCapped bool
 }
@@ -55,6 +91,7 @@ type Index struct {
 type tailSpanSource struct {
 	r         *bin.Reader
 	tail      spanplan.Tail
+	activity  activityHistogram
 	truncated bool
 }
 
@@ -72,6 +109,9 @@ func (s *tailSpanSource) Next() (bin.Event, error) {
 	if (ev.Kind == event.KindOut && len(ev.Data) > 0) || ev.Kind == event.KindResize {
 		s.tail.HasVisible = true
 		s.tail.LastVisible = at
+	}
+	if ev.Kind == event.KindOut && len(ev.Data) > 0 {
+		s.activity.add(ev.At, len(ev.Data))
 	}
 	return ev, nil
 }
@@ -181,6 +221,7 @@ func LoadIndex(path string, fps int) (*Index, error) {
 		Doc:         doc,
 		frames:      cached,
 		duration:    doc.Duration,
+		activity:    ts.activity,
 		truncated:   ts.truncated || fs.truncated,
 		cacheCapped: cacheCapped,
 	}, nil
@@ -233,6 +274,100 @@ func (idx *Index) CacheCapped() bool {
 		return false
 	}
 	return idx.cacheCapped
+}
+
+// ActivityBuckets resamples the recorded KindOut byte-density histogram across
+// [start, end] into n normalized values in [0, 1].
+//
+// Values are normalized by the maximum resampled bin within [start, end] with
+// square-root scaling (math.Sqrt(bin/max)) so small typing bursts remain visible
+// alongside large output dumps, and zoomed windows use the full [0, 1] range.
+//
+// The requested [start, end] window is not clamped to [0, duration]; intervals
+// outside [0, duration] contribute zero. Returns nil when idx is nil, n <= 0,
+// end <= start, or the recording has no KindOut bytes.
+func (idx *Index) ActivityBuckets(n int, start, end time.Duration) []float64 {
+	if idx == nil || n <= 0 || end <= start || idx.activity.total <= 0 {
+		return nil
+	}
+	out := make([]float64, n)
+	if idx.activity.bucketNS == 0 {
+		return out
+	}
+
+	bw := float64(idx.activity.bucketNS)
+	winStart, winEnd := float64(start), float64(end)
+	first, last, ok := activityBucketRange(winStart, winEnd, bw)
+	if !ok {
+		return out
+	}
+
+	binWidth := (winEnd - winStart) / float64(n)
+	durF := float64(idx.duration)
+	for b := first; b <= last; b++ {
+		count := idx.activity.buckets[b]
+		if count == 0 {
+			continue
+		}
+		b0 := float64(b) * bw
+		// Include an event sitting exactly at duration when the window's
+		// right edge lands on duration (half-open [start, end) would miss it).
+		if idx.duration > 0 && winEnd == durF && b0 == durF {
+			out[n-1] += float64(count)
+			continue
+		}
+		accumulateActivityBucket(out, count, b0, bw, winStart, winEnd, binWidth)
+	}
+
+	normalizeActivitySqrt(out)
+	return out
+}
+
+func activityBucketRange(winStart, winEnd, bw float64) (first, last int, ok bool) {
+	if winStart >= float64(activityBuckets)*bw || winEnd < 0 {
+		return 0, 0, false
+	}
+	if winStart > 0 {
+		first = int(math.Floor(winStart / bw))
+	}
+	last = activityBuckets - 1
+	if hi := winEnd / bw; hi < float64(last) {
+		last = int(math.Floor(hi))
+	}
+	return first, last, true
+}
+
+func accumulateActivityBucket(out []float64, count int64, b0, bw, winStart, winEnd, binWidth float64) {
+	lo := max(b0, winStart)
+	hi := min(b0+bw, winEnd)
+	if hi <= lo {
+		return
+	}
+	n := len(out)
+	iStart := min(max(int(math.Floor((lo-winStart)/binWidth)), 0), n-1)
+	iEnd := min(max(int(math.Floor((hi-winStart)/binWidth)), 0), n-1)
+	for i := iStart; i <= iEnd; i++ {
+		o0 := winStart + float64(i)*binWidth
+		o1 := o0 + binWidth
+		if i == n-1 {
+			o1 = winEnd
+		}
+		if ov := min(hi, o1) - max(lo, o0); ov > 0 {
+			out[i] += float64(count) * (ov / bw)
+		}
+	}
+}
+
+func normalizeActivitySqrt(out []float64) {
+	maxVal := slices.Max(out)
+	if maxVal <= 0 {
+		return
+	}
+	for i, v := range out {
+		if v > 0 {
+			out[i] = math.Sqrt(v / maxVal)
+		}
+	}
 }
 
 // IsVisible reports whether timestamp t is visible under doc's dedicated Trim
