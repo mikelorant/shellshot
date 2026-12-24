@@ -18,7 +18,7 @@ func TestEditCmdRegisteredAndHelp(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr.String())
 	}
 	out := stdout.String()
-	for _, want := range []string{"shellshot edit", "--output", "--graphics", "--theme", "--fps"} {
+	for _, want := range []string{"shellshot edit", "--output", "--graphics", "auto|kitty|halfblock|text", "--theme", "--fps"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help output missing %q:\n%s", want, out)
 		}
@@ -67,6 +67,16 @@ func TestEditCmdFlagValidation(t *testing.T) {
 			name: "missing file",
 			args: []string{"edit", filepath.Join(t.TempDir(), "does-not-exist.shot")},
 			want: "does-not-exist.shot",
+		},
+		{
+			name: "halfblock graphics flag accepted",
+			args: []string{"edit", "--graphics", "halfblock", filepath.Join(t.TempDir(), "missing-hb.shot")},
+			want: "missing-hb.shot",
+		},
+		{
+			name: "half-block graphics alias accepted",
+			args: []string{"edit", "--graphics", "half-block", filepath.Join(t.TempDir(), "missing-hb-alias.shot")},
+			want: "missing-hb-alias.shot",
 		},
 	}
 

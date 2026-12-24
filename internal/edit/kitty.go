@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -30,10 +31,13 @@ const (
 type GraphicsMode uint8
 
 const (
-	// GraphicsAuto probes the terminal for Kitty graphics and falls back to text.
+	// GraphicsAuto probes the terminal for Kitty graphics and falls back to
+	// half-block on truecolor terminals or ANSI text otherwise.
 	GraphicsAuto GraphicsMode = iota
 	// GraphicsKitty forces Kitty graphics protocol output.
 	GraphicsKitty
+	// GraphicsHalfBlock forces truecolor Unicode upper-half-block (▀) rendering.
+	GraphicsHalfBlock
 	// GraphicsText forces ANSI text fallback rendering.
 	GraphicsText
 )
@@ -45,6 +49,8 @@ func (m GraphicsMode) String() string {
 		return "auto"
 	case GraphicsKitty:
 		return "kitty"
+	case GraphicsHalfBlock:
+		return "halfblock"
 	case GraphicsText:
 		return "text"
 	default:
@@ -52,17 +58,19 @@ func (m GraphicsMode) String() string {
 	}
 }
 
-// ParseGraphicsMode parses a --graphics value ("auto", "kitty", or "text").
+// ParseGraphicsMode parses a --graphics value ("auto", "kitty", "halfblock", or "text").
 func ParseGraphicsMode(s string) (GraphicsMode, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "auto":
 		return GraphicsAuto, nil
 	case "kitty":
 		return GraphicsKitty, nil
+	case "halfblock", "half-block":
+		return GraphicsHalfBlock, nil
 	case "text":
 		return GraphicsText, nil
 	default:
-		return 0, fmt.Errorf("invalid graphics mode %q (want auto, kitty, or text)", s)
+		return 0, fmt.Errorf("invalid graphics mode %q (want auto, kitty, halfblock, or text)", s)
 	}
 }
 
@@ -257,6 +265,21 @@ func EnvHintsKitty(getenv func(string) string) (likelyKitty bool, inTmux bool) {
 	return likelyKitty, inTmux
 }
 
+// resolveAutoFallback picks the non-Kitty fallback mode for GraphicsAuto based
+// on COLORTERM: truecolor/24bit terminals get GraphicsHalfBlock, others get
+// GraphicsText.
+func resolveAutoFallback(getenv func(string) string) GraphicsMode {
+	if getenv == nil {
+		return GraphicsText
+	}
+	switch strings.ToLower(strings.TrimSpace(getenv("COLORTERM"))) {
+	case "truecolor", "24bit":
+		return GraphicsHalfBlock
+	default:
+		return GraphicsText
+	}
+}
+
 // ProbeSequence returns the 1x1 Kitty graphics query followed by a DA1 sentinel.
 // When inTmux is true, the Kitty APC query is wrapped in tmux DCS passthrough.
 func ProbeSequence(inTmux bool) string {
@@ -288,6 +311,138 @@ func ParseProbeResponse(resp []byte) bool {
 		}
 		resp = rest[end:]
 	}
+}
+
+// RenderHalfBlockPreview scales img preserving aspect ratio centered inside
+// inner (treating each terminal cell as 2 vertical pixels via Unicode
+// upper-half-block '▀') and emits explicit row-positioned truecolor ANSI
+// output. Unused letterbox/pillarbox cells inside inner are cleared with
+// spaces so surrounding borders are never overwritten.
+func RenderHalfBlockPreview(img *image.RGBA, inner Rect, cell CellPixels) string {
+	if inner.Empty() {
+		return ""
+	}
+
+	var (
+		bounds    image.Rectangle
+		placeX    int
+		placeY    int
+		placeCols int
+		placeRows int
+	)
+	if img != nil {
+		bounds = img.Bounds()
+		if bounds.Dx() > 0 && bounds.Dy() > 0 {
+			placeX, placeY, placeCols, placeRows, _, _ = FitViewport(bounds.Dx(), bounds.Dy(), inner, cell)
+		}
+	}
+
+	dstW := placeCols
+	dstH := placeRows * 2
+
+	var b strings.Builder
+	for r := 0; r < inner.H; r++ {
+		y := inner.Y + r
+		moveTo(&b, inner.X, y)
+		if placeCols <= 0 || placeRows <= 0 || y < placeY || y >= placeY+placeRows {
+			b.WriteString(strings.Repeat(" ", inner.W))
+			continue
+		}
+
+		leftPad := placeX - inner.X
+		if leftPad > 0 {
+			b.WriteString(strings.Repeat(" ", leftPad))
+		}
+
+		imgRow := y - placeY
+		writeHalfBlockImageRow(&b, img, bounds, dstW, dstH, placeCols, imgRow)
+
+		rightPad := (inner.X + inner.W) - (placeX + placeCols)
+		if rightPad > 0 {
+			b.WriteString(strings.Repeat(" ", rightPad))
+		}
+	}
+	return b.String()
+}
+
+func writeHalfBlockImageRow(b *strings.Builder, img *image.RGBA, bounds image.Rectangle, dstW, dstH, cols, imgRow int) {
+	var (
+		hasStyle bool
+		prevFg   [3]uint8
+		prevBg   [3]uint8
+	)
+	for c := 0; c < cols; c++ {
+		tr, tg, tb := sampleBoxRGB(img, bounds, dstW, dstH, c, imgRow*2)
+		br, bg, bb := sampleBoxRGB(img, bounds, dstW, dstH, c, imgRow*2+1)
+		fg := [3]uint8{tr, tg, tb}
+		bgc := [3]uint8{br, bg, bb}
+		if !hasStyle || fg != prevFg {
+			writeRGBSGR(b, '3', tr, tg, tb)
+			prevFg = fg
+		}
+		if !hasStyle || bgc != prevBg {
+			writeRGBSGR(b, '4', br, bg, bb)
+			prevBg = bgc
+		}
+		hasStyle = true
+		b.WriteRune('▀')
+	}
+	b.WriteString(ansiReset)
+}
+
+func sampleBoxRGB(img *image.RGBA, bounds image.Rectangle, dstW, dstH, dx, dy int) (uint8, uint8, uint8) {
+	imgW, imgH := bounds.Dx(), bounds.Dy()
+	x0 := dx * imgW / dstW
+	x1 := (dx + 1) * imgW / dstW
+	if x1 <= x0 {
+		x1 = x0 + 1
+	}
+	if x1 > imgW {
+		x1 = imgW
+	}
+	if x0 >= imgW {
+		x0 = imgW - 1
+	}
+
+	y0 := dy * imgH / dstH
+	y1 := (dy + 1) * imgH / dstH
+	if y1 <= y0 {
+		y1 = y0 + 1
+	}
+	if y1 > imgH {
+		y1 = imgH
+	}
+	if y0 >= imgH {
+		y0 = imgH - 1
+	}
+
+	var sumR, sumG, sumB, count uint64
+	for sy := y0; sy < y1; sy++ {
+		off := img.PixOffset(bounds.Min.X+x0, bounds.Min.Y+sy)
+		for sx := x0; sx < x1; sx++ {
+			sumR += uint64(img.Pix[off])
+			sumG += uint64(img.Pix[off+1])
+			sumB += uint64(img.Pix[off+2])
+			off += 4
+			count++
+		}
+	}
+	if count == 0 {
+		return 0, 0, 0
+	}
+	return uint8(sumR / count), uint8(sumG / count), uint8(sumB / count)
+}
+
+func writeRGBSGR(b *strings.Builder, layer byte, r, g, bl uint8) {
+	var buf [24]byte
+	p := append(buf[:0], '\x1b', '[', layer, '8', ';', '2', ';')
+	p = strconv.AppendUint(p, uint64(r), 10)
+	p = append(p, ';')
+	p = strconv.AppendUint(p, uint64(g), 10)
+	p = append(p, ';')
+	p = strconv.AppendUint(p, uint64(bl), 10)
+	p = append(p, 'm')
+	b.Write(p)
 }
 
 // RenderTextPreview crops snap to fit inner and writes each row explicitly at

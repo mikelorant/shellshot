@@ -26,6 +26,10 @@ func TestParseGraphicsMode(t *testing.T) {
 		{"  auto  ", GraphicsAuto, "auto"},
 		{"kitty", GraphicsKitty, "kitty"},
 		{"Kitty", GraphicsKitty, "kitty"},
+		{"halfblock", GraphicsHalfBlock, "halfblock"},
+		{"HALFBLOCK", GraphicsHalfBlock, "halfblock"},
+		{"half-block", GraphicsHalfBlock, "halfblock"},
+		{"  half-block\t", GraphicsHalfBlock, "halfblock"},
 		{"text", GraphicsText, "text"},
 		{" TEXT\t", GraphicsText, "text"},
 	}
@@ -427,6 +431,191 @@ func TestProbeSequenceAndParseProbeResponse(t *testing.T) {
 				t.Fatalf("ParseProbeResponse(%q) = %v, want %v", tc.resp, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestResolveAutoFallback(t *testing.T) {
+	t.Parallel()
+
+	if got := resolveAutoFallback(nil); got != GraphicsText {
+		t.Fatalf("nil getenv = %v, want %v", got, GraphicsText)
+	}
+	tests := []struct {
+		colorterm string
+		want      GraphicsMode
+	}{
+		{"", GraphicsText},
+		{"256color", GraphicsText},
+		{"truecolor", GraphicsHalfBlock},
+		{"TRUECOLOR", GraphicsHalfBlock},
+		{" 24bit ", GraphicsHalfBlock},
+	}
+	for _, tc := range tests {
+		getenv := func(k string) string {
+			if k == "COLORTERM" {
+				return tc.colorterm
+			}
+			return ""
+		}
+		if got := resolveAutoFallback(getenv); got != tc.want {
+			t.Errorf("resolveAutoFallback(COLORTERM=%q) = %v, want %v", tc.colorterm, got, tc.want)
+		}
+	}
+}
+
+func TestRenderHalfBlockPreview(t *testing.T) {
+	t.Parallel()
+
+	if got := RenderHalfBlockPreview(nil, Rect{}, CellPixels{W: 10, H: 20}); got != "" {
+		t.Fatalf("empty inner returned %q, want empty", got)
+	}
+
+	const gridW, gridH = 12, 8
+	inner := Rect{X: 1, Y: 1, W: 10, H: 6}
+	cell := CellPixels{W: 10, H: 20}
+
+	t.Run("nil image clears inner without overwriting borders", func(t *testing.T) {
+		out := RenderHalfBlockPreview(nil, inner, cell)
+		grid := applyPositionedOutput(t, gridW, gridH, out)
+		for y := 0; y < gridH; y++ {
+			for x := 0; x < gridW; x++ {
+				want := '#'
+				if inner.Contains(x, y) {
+					want = ' '
+				}
+				if grid[y][x] != want {
+					t.Fatalf("grid[%d][%d] = %q, want %q", y, x, grid[y][x], want)
+				}
+			}
+		}
+	})
+
+	t.Run("exact truecolor halves dedupe SGR and preserve borders", func(t *testing.T) {
+		// 100x120 matches inner (10x6 cells @ 10x20 px) with zero letterbox.
+		// Top half pure red, bottom half pure blue.
+		img := image.NewRGBA(image.Rect(0, 0, 100, 120))
+		for y := 0; y < 120; y++ {
+			c := color.RGBA{R: 255, G: 0, B: 0, A: 255}
+			if y >= 60 {
+				c = color.RGBA{R: 0, G: 0, B: 255, A: 255}
+			}
+			for x := 0; x < 100; x++ {
+				img.SetRGBA(x, y, c)
+			}
+		}
+
+		out := RenderHalfBlockPreview(img, inner, cell)
+		for _, forbidden := range []string{"\x1b_G", "\x1b[K", "\x1b[J", "\r\n"} {
+			if strings.Contains(out, forbidden) {
+				t.Fatalf("output contains forbidden sequence %q", forbidden)
+			}
+		}
+		if !strings.Contains(out, "\x1b[38;2;255;0;0m") || !strings.Contains(out, "\x1b[48;2;255;0;0m") {
+			t.Fatalf("missing expected top red truecolor SGR sequences in %q", out)
+		}
+		if !strings.Contains(out, "\x1b[38;2;0;0;255m") || !strings.Contains(out, "\x1b[48;2;0;0;255m") {
+			t.Fatalf("missing expected bottom blue truecolor SGR sequences in %q", out)
+		}
+		// Each solid row should emit each fg/bg SGR once (redundant codes skipped).
+		if got := strings.Count(out, "\x1b[38;2;255;0;0m"); got != 3 {
+			t.Errorf("top red fg SGR count = %d, want 3 (once per row)", got)
+		}
+		if got := strings.Count(out, "\x1b[0m"); got != inner.H {
+			t.Errorf("row reset count = %d, want %d", got, inner.H)
+		}
+
+		grid := applyPositionedOutput(t, gridW, gridH, out)
+		assertBordersIntact(t, grid, gridW, gridH)
+		for r := 0; r < inner.H; r++ {
+			got := string(grid[inner.Y+r][inner.X : inner.X+inner.W])
+			want := strings.Repeat("▀", inner.W)
+			if got != want {
+				t.Errorf("row %d = %q, want %q", r, got, want)
+			}
+		}
+	})
+
+	t.Run("wide image letterboxed vertically clears unused rows", func(t *testing.T) {
+		// 200x40 (5:1) inside 100x120 px -> 10x1 cells centered at y=inner.Y+2.
+		img := image.NewRGBA(image.Rect(0, 0, 200, 40))
+		for y := 0; y < 40; y++ {
+			for x := 0; x < 200; x++ {
+				img.SetRGBA(x, y, color.RGBA{R: 10, G: 200, B: 30, A: 255})
+			}
+		}
+
+		out := RenderHalfBlockPreview(img, inner, cell)
+		grid := applyPositionedOutput(t, gridW, gridH, out)
+		assertBordersIntact(t, grid, gridW, gridH)
+		for r := 0; r < inner.H; r++ {
+			got := string(grid[inner.Y+r][inner.X : inner.X+inner.W])
+			if r == 2 {
+				if got != strings.Repeat("▀", inner.W) {
+					t.Errorf("image row %d = %q, want half-blocks", r, got)
+				}
+			} else if got != strings.Repeat(" ", inner.W) {
+				t.Errorf("letterbox row %d = %q, want spaces", r, got)
+			}
+		}
+	})
+
+	t.Run("tall image pillarboxed horizontally clears unused cols", func(t *testing.T) {
+		// 40x240 (1:6) inside 100x120 px -> 2x6 cells centered at x=inner.X+4.
+		img := image.NewRGBA(image.Rect(0, 0, 40, 240))
+		for y := 0; y < 240; y++ {
+			for x := 0; x < 40; x++ {
+				img.SetRGBA(x, y, color.RGBA{R: 200, G: 100, B: 50, A: 255})
+			}
+		}
+
+		out := RenderHalfBlockPreview(img, inner, cell)
+		grid := applyPositionedOutput(t, gridW, gridH, out)
+		assertBordersIntact(t, grid, gridW, gridH)
+		wantRow := "    ▀▀    "
+		for r := 0; r < inner.H; r++ {
+			got := string(grid[inner.Y+r][inner.X : inner.X+inner.W])
+			if got != wantRow {
+				t.Errorf("row %d = %q, want %q", r, got, wantRow)
+			}
+		}
+	})
+
+	t.Run("sub-image with non-zero bounds min", func(t *testing.T) {
+		parent := image.NewRGBA(image.Rect(0, 0, 10, 10))
+		for y := 0; y < 10; y++ {
+			for x := 0; x < 10; x++ {
+				parent.SetRGBA(x, y, color.RGBA{R: 1, G: 2, B: 3, A: 255})
+			}
+		}
+		sub := parent.SubImage(image.Rect(4, 4, 8, 8)).(*image.RGBA)
+		for y := 4; y < 6; y++ {
+			for x := 4; x < 8; x++ {
+				sub.SetRGBA(x, y, color.RGBA{R: 12, G: 34, B: 56, A: 255})
+			}
+		}
+		for y := 6; y < 8; y++ {
+			for x := 4; x < 8; x++ {
+				sub.SetRGBA(x, y, color.RGBA{R: 78, G: 90, B: 123, A: 255})
+			}
+		}
+		out := RenderHalfBlockPreview(sub, Rect{X: 0, Y: 0, W: 2, H: 1}, CellPixels{W: 10, H: 20})
+		if !strings.Contains(out, "\x1b[38;2;12;34;56m") || !strings.Contains(out, "\x1b[48;2;78;90;123m") {
+			t.Fatalf("sub-image output missing expected colors: %q", out)
+		}
+	})
+}
+
+func assertBordersIntact(t *testing.T, grid [][]rune, w, h int) {
+	t.Helper()
+	for x := 0; x < w; x++ {
+		if grid[0][x] != '#' || grid[h-1][x] != '#' {
+			t.Fatalf("horizontal border overwritten at x=%d: top=%q bot=%q", x, grid[0][x], grid[h-1][x])
+		}
+	}
+	for y := 0; y < h; y++ {
+		if grid[y][0] != '#' || grid[y][w-1] != '#' {
+			t.Fatalf("vertical border overwritten at y=%d: left=%q right=%q", y, grid[y][0], grid[y][w-1])
+		}
 	}
 }
 

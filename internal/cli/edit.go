@@ -33,7 +33,7 @@ func newEditCmd() *cobra.Command {
 	}
 	fl := cmd.Flags()
 	fl.StringVarP(&f.output, "output", "o", "", "output .shot path (default: overwrite input atomically)")
-	fl.StringVar(&f.graphics, "graphics", "auto", "preview graphics mode (auto, kitty, text)")
+	fl.StringVar(&f.graphics, "graphics", "auto", "preview graphics mode (auto|kitty|halfblock|text)")
 	fl.StringVar(&f.theme, "theme", "", "built-in theme name ("+strings.Join(theme.Names(), ", ")+") or a theme JSON file (default: "+theme.Default().Name+")")
 	fl.IntVar(&f.fps, "fps", 30, "preview and playback frame rate")
 	return cmd

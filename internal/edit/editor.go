@@ -107,7 +107,7 @@ type Editor struct {
 }
 
 // NewEditor builds an Editor over idx using opts. Call SetRenderWorker to
-// enable off-thread rasterization for Kitty preview output.
+// enable off-thread rasterization for Kitty and half-block preview output.
 func NewEditor(idx *Index, opts Options) *Editor {
 	fps := opts.FPS
 	if fps <= 0 {
@@ -153,10 +153,15 @@ func NewEditor(idx *Index, opts Options) *Editor {
 	return e
 }
 
-// SetRenderWorker attaches an optional off-thread RenderWorker for Kitty mode.
+func (e *Editor) usesRasterWorker() bool {
+	return e.graphicsMode == GraphicsKitty || e.graphicsMode == GraphicsHalfBlock
+}
+
+// SetRenderWorker attaches an optional off-thread RenderWorker for Kitty and
+// half-block modes.
 func (e *Editor) SetRenderWorker(w *RenderWorker) {
 	e.worker = w
-	if w != nil && e.graphicsMode == GraphicsKitty {
+	if w != nil && e.usesRasterWorker() {
 		e.requestRender(true)
 	}
 }
@@ -168,7 +173,7 @@ func (e *Editor) SetGraphicsMode(mode GraphicsMode, inTmux bool) {
 	e.kittyDirty = true
 	e.kittyHidden = false
 	e.hasRenderedSnap = false
-	if mode == GraphicsKitty {
+	if e.usesRasterWorker() {
 		e.requestRender(true)
 	}
 }
@@ -235,8 +240,11 @@ func (e *Editor) ViewState() ViewState {
 		fileName = "untitled.shot"
 	}
 	modeLabel := "text"
-	if e.graphicsMode == GraphicsKitty {
+	switch e.graphicsMode {
+	case GraphicsKitty:
 		modeLabel = "kitty"
+	case GraphicsHalfBlock:
+		modeLabel = "halfblock"
 	}
 	return ViewState{
 		FileName:     fileName,
@@ -282,7 +290,7 @@ func (e *Editor) Resize(cols, rows int, cell CellPixels) {
 	}
 	e.kittyDirty = true
 	e.hasRenderedSnap = false
-	if e.graphicsMode == GraphicsKitty && !e.overlayCoversViewport() && e.layout.Mode != LayoutTooSmall {
+	if e.usesRasterWorker() && !e.overlayCoversViewport() && e.layout.Mode != LayoutTooSmall {
 		e.requestRender(true)
 	}
 }
@@ -310,6 +318,15 @@ func (e *Editor) Render() string {
 			return chrome
 		}
 		return chrome + RenderTextPreview(frame.Snap, e.layout.PreviewInner)
+	}
+
+	if e.graphicsMode == GraphicsHalfBlock {
+		if e.lastImg == nil {
+			return chrome
+		}
+		e.kittyDirty = false
+		e.kittyHidden = false
+		return chrome + RenderHalfBlockPreview(e.lastImg, e.layout.PreviewInner, e.cell)
 	}
 
 	if e.kitty != nil && e.lastImg != nil && (e.kittyDirty || e.kittyHidden) {
@@ -1244,7 +1261,7 @@ func (e *Editor) setPlayhead(t time.Duration, dragging bool) {
 }
 
 func (e *Editor) requestDragRender() {
-	if e.graphicsMode != GraphicsKitty || e.worker == nil {
+	if !e.usesRasterWorker() || e.worker == nil {
 		return
 	}
 	if e.now().Sub(e.lastRenderAt) >= dragRenderInterval {
@@ -1256,7 +1273,7 @@ func (e *Editor) requestDragRender() {
 }
 
 func (e *Editor) requestRender(force bool) {
-	if e.graphicsMode != GraphicsKitty || e.worker == nil || e.idx == nil {
+	if !e.usesRasterWorker() || e.worker == nil || e.idx == nil {
 		return
 	}
 	if e.overlayCoversViewport() || e.layout.Mode == LayoutTooSmall {
@@ -1438,6 +1455,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, sizeFunc func() (cols
 
 	// Resolve graphics mode once after entering raw mode.
 	likelyKitty, inTmux := EnvHintsKitty(os.Getenv)
+	fallback := resolveAutoFallback(os.Getenv)
 	resolved := opts.Graphics
 	if resolved == GraphicsAuto {
 		if inFile != nil && (likelyKitty || inTmux) {
@@ -1446,7 +1464,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, sizeFunc func() (cols
 				if supported {
 					resolved = GraphicsKitty
 				} else {
-					resolved = GraphicsText
+					resolved = fallback
 					if inTmux {
 						editor.statusToast = "Kitty blocked by tmux (set -g allow-passthrough on)"
 					}
@@ -1457,17 +1475,17 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, sizeFunc func() (cols
 					}
 				}
 			} else {
-				resolved = GraphicsText
+				resolved = fallback
 			}
 		} else {
-			resolved = GraphicsText
+			resolved = fallback
 		}
 	}
 	editor.SetGraphicsMode(resolved, inTmux)
 
-	// Build raster render worker only when Kitty graphics mode is active.
+	// Build raster render worker when Kitty or half-block graphics mode is active.
 	var workerResults <-chan RenderResult
-	if resolved == GraphicsKitty {
+	if resolved == GraphicsKitty || resolved == GraphicsHalfBlock {
 		fonts, err := fontchain.New(fontchain.Options{System: true})
 		if err == nil {
 			renderer, rerr := raster.New(fonts, raster.Options{Theme: th, Scale: 1})

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"image/color"
 	"io"
 	"path/filepath"
 	"strings"
@@ -427,6 +428,123 @@ func TestEditorRenderWorkerIntegration(t *testing.T) {
 	if !strings.Contains(frame, "\x1b_G") {
 		t.Fatal("expected Kitty APC sequence after worker result")
 	}
+}
+
+func TestEditorHalfBlockModeAndWorkerIntegration(t *testing.T) {
+	t.Parallel()
+	src := mustWriteEditorFixture(t)
+	ed, _ := newTestEditor(t, Options{SrcPath: src, Graphics: GraphicsHalfBlock, FPS: 10})
+
+	if got := ed.ViewState().GraphicsMode; got != "halfblock" {
+		t.Fatalf("ViewState().GraphicsMode = %q, want halfblock", got)
+	}
+
+	worker := NewRenderWorker(func(_ context.Context, _ snapshot.Snapshot) (*image.RGBA, error) {
+		img := image.NewRGBA(image.Rect(0, 0, 20, 20))
+		for y := 0; y < 20; y++ {
+			c := color.RGBA{R: 255, G: 0, B: 0, A: 255}
+			if y >= 10 {
+				c = color.RGBA{R: 0, G: 255, B: 0, A: 255}
+			}
+			for x := 0; x < 20; x++ {
+				img.SetRGBA(x, y, c)
+			}
+		}
+		return img, nil
+	})
+	defer worker.Close()
+
+	ed.SetRenderWorker(worker)
+	select {
+	case res := <-worker.Results():
+		ed.HandleRenderResult(res)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for half-block render worker result")
+	}
+
+	frame := ed.Render()
+	if strings.Contains(frame, "\x1b_G") {
+		t.Fatal("halfblock mode emitted Kitty APC sequence")
+	}
+	if !strings.Contains(frame, "▀") || !strings.Contains(frame, "\x1b[38;2;") {
+		t.Fatal("expected truecolor half-block preview output after worker result")
+	}
+
+	// Opening and closing help modal never emits Kitty delete APC and restores preview.
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '?'})
+	helpFrame := ed.Render()
+	if strings.Contains(helpFrame, "\x1b_G") {
+		t.Fatal("halfblock mode emitted Kitty APC delete when help modal opened")
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyEsc})
+	restored := ed.Render()
+	if !strings.Contains(restored, "▀") {
+		t.Fatal("expected half-block preview to redraw after closing help modal")
+	}
+
+	// Run lifecycle in explicit halfblock mode must never emit Kitty APC (no ClearAll).
+	var out bytes.Buffer
+	err := Run(context.Background(), strings.NewReader("q"), &out, func() (int, int, CellPixels, error) {
+		return 100, 30, CellPixels{W: 9, H: 18}, nil
+	}, Options{
+		SrcPath:  src,
+		Graphics: GraphicsHalfBlock,
+		FPS:      10,
+	})
+	if err != nil {
+		t.Fatalf("Run(halfblock): %v", err)
+	}
+	if strings.Contains(out.String(), "\x1b_G") {
+		t.Fatal("Run in halfblock mode emitted Kitty APC sequence")
+	}
+	if !strings.Contains(out.String(), "halfblock") {
+		t.Fatal("Run in halfblock mode missing halfblock mode label in UI")
+	}
+}
+
+func TestEditorAutoFallbackFromColorterm(t *testing.T) {
+	src := mustWriteEditorFixture(t)
+	// Clear Kitty hints so auto mode exercises the fallback branch.
+	for _, k := range []string{"KITTY_WINDOW_ID", "GHOSTTY_RESOURCES_DIR", "WEZTERM_EXECUTABLE", "TMUX", "TERM_PROGRAM"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("TERM", "xterm-256color")
+
+	t.Run("no truecolor falls back to text", func(t *testing.T) {
+		t.Setenv("COLORTERM", "")
+		var out bytes.Buffer
+		err := Run(context.Background(), strings.NewReader("q"), &out, func() (int, int, CellPixels, error) {
+			return 100, 30, CellPixels{W: 9, H: 18}, nil
+		}, Options{SrcPath: src, Graphics: GraphicsAuto, FPS: 10})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		got := out.String()
+		if strings.Contains(got, "\x1b_G") {
+			t.Fatal("auto text fallback emitted Kitty APC sequence")
+		}
+		if !strings.Contains(got, "TEXT PREVIEW") {
+			t.Fatal("expected auto fallback without COLORTERM to use text mode")
+		}
+	})
+
+	t.Run("truecolor falls back to halfblock", func(t *testing.T) {
+		t.Setenv("COLORTERM", "truecolor")
+		var out bytes.Buffer
+		err := Run(context.Background(), strings.NewReader("q"), &out, func() (int, int, CellPixels, error) {
+			return 100, 30, CellPixels{W: 9, H: 18}, nil
+		}, Options{SrcPath: src, Graphics: GraphicsAuto, FPS: 10})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		got := out.String()
+		if strings.Contains(got, "\x1b_G") {
+			t.Fatal("auto halfblock fallback emitted Kitty APC sequence")
+		}
+		if !strings.Contains(got, "halfblock") && !strings.Contains(got, "TEXT PREVIEW") {
+			t.Fatal("expected auto fallback with COLORTERM=truecolor to select halfblock (or text on raster init failure)")
+		}
+	})
 }
 
 func TestEditorTrimAtPlayheadEnforcesNonEmptyGap(t *testing.T) {
