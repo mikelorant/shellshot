@@ -81,12 +81,13 @@ type Mark struct {
 // Index holds the preloaded metadata, initialized editable Doc, and a bounded
 // cache of deduplicated terminal snapshots for one .shot recording.
 type Index struct {
-	Path  string
-	Head  head.Head
-	Theme *head.Theme
-	Meta  map[string]string
-	Doc   *Doc
-	Marks []Mark
+	Path     string
+	FileSize int64
+	Head     head.Head
+	Theme    *head.Theme
+	Meta     map[string]string
+	Doc      *Doc
+	Marks    []Mark
 
 	frames      []IndexedFrame
 	duration    time.Duration
@@ -229,6 +230,7 @@ func LoadIndex(path string, fps int) (*Index, error) {
 
 	return &Index{
 		Path:        path,
+		FileSize:    fi.Size(),
 		Head:        hd,
 		Theme:       theme,
 		Meta:        meta,

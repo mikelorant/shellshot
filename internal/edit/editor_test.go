@@ -284,12 +284,22 @@ func TestEditorMouseDragSelectButtonsAndWheelZoom(t *testing.T) {
 		t.Fatal("expected selection active after track drag")
 	}
 
-	// Click [h] Hide sel button.
+	// Click Hide button.
 	_ = ed.Render()
 	hideBtn := findHit(t, ed, func(r HitRegion) bool { return r.Kind == HitButton && r.Button == BtnHideSel })
 	ed.HandleMouse(MouseEvent{X: hideBtn.Rect.X, Y: hideBtn.Rect.Y, Button: MouseButtonLeft, Action: MousePress})
 	if ed.Selection().HasSel {
 		t.Fatal("expected selection cleared after clicking Hide sel")
+	}
+
+	// Click Split button to split the span at the playhead.
+	spanCountBefore := len(ed.Doc().Spans)
+	ed.setPlayhead(1*time.Second, false)
+	_ = ed.Render()
+	splitBtn := findHit(t, ed, func(r HitRegion) bool { return r.Kind == HitButton && r.Button == BtnSplit })
+	ed.HandleMouse(MouseEvent{X: splitBtn.Rect.X, Y: splitBtn.Rect.Y, Button: MouseButtonLeft, Action: MousePress})
+	if len(ed.Doc().Spans) != spanCountBefore+1 {
+		t.Fatalf("len(Spans) = %d after clicking Split, want %d", len(ed.Doc().Spans), spanCountBefore+1)
 	}
 
 	// Click Play button.
@@ -497,8 +507,8 @@ func TestEditorHalfBlockModeAndWorkerIntegration(t *testing.T) {
 	if strings.Contains(out.String(), "\x1b_G") {
 		t.Fatal("Run in halfblock mode emitted Kitty APC sequence")
 	}
-	if !strings.Contains(out.String(), "halfblock") {
-		t.Fatal("Run in halfblock mode missing halfblock mode label in UI")
+	if strings.Contains(out.String(), "HALFBLOCK") || strings.Contains(out.String(), "halfblock") {
+		t.Fatal("Run in halfblock mode must not display protocol label in chrome")
 	}
 }
 
@@ -523,8 +533,8 @@ func TestEditorAutoFallbackFromColorterm(t *testing.T) {
 		if strings.Contains(got, "\x1b_G") {
 			t.Fatal("auto text fallback emitted Kitty APC sequence")
 		}
-		if !strings.Contains(got, "TEXT PREVIEW") {
-			t.Fatal("expected auto fallback without COLORTERM to use text mode")
+		if strings.Contains(got, "▀") {
+			t.Fatal("expected auto fallback without COLORTERM not to emit halfblock pixels")
 		}
 	})
 
@@ -541,11 +551,8 @@ func TestEditorAutoFallbackFromColorterm(t *testing.T) {
 		if strings.Contains(got, "\x1b_G") {
 			t.Fatal("auto text fallback emitted Kitty APC sequence")
 		}
-		if strings.Contains(got, "halfblock") {
-			t.Fatal("expected auto fallback with COLORTERM=truecolor not to select halfblock")
-		}
-		if !strings.Contains(got, "TEXT PREVIEW") {
-			t.Fatal("expected auto fallback with COLORTERM=truecolor to use text mode")
+		if strings.Contains(got, "▀") {
+			t.Fatal("expected auto fallback with COLORTERM=truecolor not to emit halfblock pixels")
 		}
 	})
 }

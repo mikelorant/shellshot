@@ -236,12 +236,14 @@ func (e *Editor) Layout() Layout { return e.layout }
 // ViewState snapshots the editor state for RenderChrome.
 func (e *Editor) ViewState() ViewState {
 	srcCols, srcRows := 0, 0
+	var fileSize int64
 	truncated := false
 	var activity []float64
 	var marks []Mark
 	if e.idx != nil {
 		srcCols = int(e.idx.Head.Cols)
 		srcRows = int(e.idx.Head.Rows)
+		fileSize = e.idx.FileSize
 		truncated = e.idx.Truncated()
 		marks = e.idx.Marks
 		if trackW := e.layout.Track.W; trackW > 0 {
@@ -286,6 +288,7 @@ func (e *Editor) ViewState() ViewState {
 		CanRedo:      e.hist.CanRedo(),
 		SrcCols:      srcCols,
 		SrcRows:      srcRows,
+		FileSize:     fileSize,
 		Truncated:    truncated,
 		HoverButton:  e.hoverButton,
 		Activity:     activity,
@@ -869,6 +872,8 @@ func (e *Editor) fireButton(btn ButtonID) {
 		e.hideActive()
 	case BtnUnhide:
 		e.unhideActive()
+	case BtnSplit:
+		e.splitAtPlayhead()
 	case BtnToggleList:
 		e.toggleSpansFocus()
 	}
@@ -1206,6 +1211,11 @@ func (e *Editor) Save() error {
 	}
 	if err := Save(e.opts.SrcPath, dst, e.doc); err != nil {
 		return err
+	}
+	if e.idx != nil && filepath.Clean(dst) == filepath.Clean(e.opts.SrcPath) {
+		if fi, err := os.Stat(dst); err == nil {
+			e.idx.FileSize = fi.Size()
+		}
 	}
 	return nil
 }

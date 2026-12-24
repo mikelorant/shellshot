@@ -121,6 +121,7 @@ const (
 	BtnSave
 	BtnHideSel
 	BtnUnhide
+	BtnSplit
 	BtnToggleList
 )
 
@@ -149,6 +150,8 @@ func (b ButtonID) String() string {
 		return "hide_sel"
 	case BtnUnhide:
 		return "unhide"
+	case BtnSplit:
+		return "split"
 	case BtnToggleList:
 		return "toggle_list"
 	default:
@@ -223,19 +226,21 @@ type Layout struct {
 	Rows int
 	Mode LayoutMode
 
-	Header       Rect
-	PreviewOuter Rect
-	PreviewInner Rect
-	SpansPanel   Rect
-	Transport    Rect
-	Timeline     Rect
-	Ruler        Rect
-	Track        Rect
-	SceneLane    Rect
-	ActionStrip  Rect
-	SpanStrip    Rect
-	Footer       Rect
-	Status       Rect
+	Header        Rect
+	PreviewOuter  Rect
+	PreviewInner  Rect
+	DetailsPanel  Rect
+	SettingsPanel Rect
+	SpansPanel    Rect
+	Transport     Rect
+	Timeline      Rect
+	Ruler         Rect
+	Track         Rect
+	SceneLane     Rect
+	ActionStrip   Rect
+	SpanStrip     Rect
+	Footer        Rect
+	Status        Rect
 
 	DrawerOpen bool
 	Hits       HitMap
@@ -271,7 +276,21 @@ func ComputeLayout(cols, rows int, showListDrawer bool) Layout {
 
 		l.PreviewOuter = Rect{X: 0, Y: upperY, W: previewW, H: upperH}
 		l.PreviewInner = Rect{X: 1, Y: upperY + 1, W: previewW - 2, H: upperH - 2}
-		l.SpansPanel = Rect{X: previewW, Y: upperY, W: spansW, H: upperH}
+		const (
+			detailsH  = 5
+			settingsH = 4
+		)
+		switch {
+		case upperH >= detailsH+settingsH+3:
+			l.DetailsPanel = Rect{X: previewW, Y: upperY, W: spansW, H: detailsH}
+			l.SettingsPanel = Rect{X: previewW, Y: upperY + detailsH, W: spansW, H: settingsH}
+			l.SpansPanel = Rect{X: previewW, Y: upperY + detailsH + settingsH, W: spansW, H: upperH - detailsH - settingsH}
+		case upperH >= settingsH+3:
+			l.SettingsPanel = Rect{X: previewW, Y: upperY, W: spansW, H: settingsH}
+			l.SpansPanel = Rect{X: previewW, Y: upperY + settingsH, W: spansW, H: upperH - settingsH}
+		default:
+			l.SpansPanel = Rect{X: previewW, Y: upperY, W: spansW, H: upperH}
+		}
 		l.Transport = Rect{X: 0, Y: transportY, W: cols, H: 1}
 		l.Timeline = Rect{X: 0, Y: timelineY, W: cols, H: timelineH}
 		l.DrawerOpen = false
@@ -305,19 +324,14 @@ func ComputeLayout(cols, rows int, showListDrawer bool) Layout {
 	innerX := l.Timeline.X + 1
 	innerW := l.Timeline.W - 2
 	innerY := l.Timeline.Y + 1
-	innerH := l.Timeline.H - 2
 
 	l.Ruler = Rect{X: innerX, Y: innerY, W: innerW, H: 1}
-	l.ActionStrip = Rect{X: innerX, Y: l.Timeline.Y + l.Timeline.H - 2, W: innerW, H: 1}
-	l.SceneLane = Rect{X: innerX, Y: l.ActionStrip.Y - 1, W: innerW, H: 1}
+	l.ActionStrip = Rect{}
+	l.SceneLane = Rect{X: innerX, Y: l.Timeline.Y + l.Timeline.H - 2, W: innerW, H: 1}
 
 	trackY := l.Ruler.Y + 1
 	trackH := l.SceneLane.Y - trackY
-	if innerH <= 4 || trackH <= 1 {
-		l.Track = Rect{X: innerX, Y: trackY, W: innerW, H: max(1, trackH)}
-	} else {
-		l.Track = Rect{X: innerX, Y: trackY, W: innerW, H: trackH}
-	}
+	l.Track = Rect{X: innerX, Y: trackY, W: innerW, H: max(1, trackH)}
 
 	// Populate baseline static hit regions. RenderChrome layers dynamic
 	// buttons, handles, playhead, span blocks, and list rows on top.

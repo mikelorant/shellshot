@@ -43,6 +43,7 @@ func sampleState(doc *Doc) ViewState {
 		CanUndo:      true,
 		SrcCols:      80,
 		SrcRows:      24,
+		FileSize:     142 * 1024,
 	}
 }
 
@@ -58,33 +59,63 @@ func TestRenderChromeStandard120x36(t *testing.T) {
 	plain := ansi.Strip(out)
 	for _, want := range []string{
 		"demo.shot",
-		"120×36",
-		"80×24 src",
-		"Save ^S",
-		"Preview (Kitty",
-		"● KITTY GFX",
+		"Saved",
+		"Preview",
+		"Details",
+		"Source",
+		"80×24 · 14.3s · 142 KB",
+		"Kept",
+		"11.7s (−2.6s)",
+		"Counts",
+		"3 scenes · 1 hidden",
+		"Settings",
+		"Speed",
+		"0.5×",
+		"1×",
+		"2×",
+		"4×",
+		"Loop ON ",
+		"Hidden OFF",
 		"Spans (4)",
 		"setup",
 		"table",
 		"redact",
 		"summary",
+		"In 0:00.5",
+		"Out 0:13.6",
+		"Sel 0:02.0–0:03.5",
 		"⏸ Pause",
-		"1×",
-		"↻ Loop ON",
-		"Show Hidden: OFF",
-		"[h] Hide sel",
-		"[u] Unhide",
-		"Timeline (zoom 1.0x",
+		"Timeline (zoom 1.0×)",
 		"SCENE",
 		"HIDDEN",
 		"● ACTIVE",
-		"h Hide",
-		"u Unhide",
-		"x Split",
-		"kept:",
+		" Hide ",
+		" Unhide ",
+		" Split ",
+		"● Ready",
+		"? help",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("standard render missing %q", want)
+		}
+	}
+
+	// Ensure removed duplication/shortcuts are absent.
+	for _, forbid := range []string{
+		"KITTY GFX",
+		"HALFBLOCK",
+		"TEXT PREVIEW",
+		"[Tab] focus",
+		"Save ^S",
+		"drag ruler=scrub",
+		"120×36 standard",
+		"● UNSAVED",
+		"h Hide",
+		"u Unhide",
+		"x Split",
+	} {
+		if strings.Contains(plain, forbid) {
+			t.Errorf("standard render must not contain %q", forbid)
 		}
 	}
 
@@ -97,7 +128,7 @@ func TestRenderChromeStandard120x36(t *testing.T) {
 	}
 	for _, btn := range []ButtonID{
 		BtnSave, BtnPrev, BtnStepBack, BtnPlay, BtnStepFwd, BtnNext,
-		BtnSpeed, BtnLoop, BtnShowHidden, BtnHideSel, BtnUnhide,
+		BtnSpeed, BtnLoop, BtnShowHidden, BtnHideSel, BtnUnhide, BtnSplit,
 	} {
 		if !foundBtns[btn] {
 			t.Errorf("missing HitButton for %v", btn)
@@ -135,13 +166,19 @@ func TestRenderChromeCompact80x24(t *testing.T) {
 	plain := ansi.Strip(out)
 	for _, want := range []string{
 		"demo.shot",
-		"TEXT PREVIEW",
-		"[L] list (4)",
-		"Save ^S",
+		"Preview",
+		"List (4)",
+		"Saved",
 		"table",
+		"? help",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("compact render missing %q", want)
+		}
+	}
+	for _, forbid := range []string{"TEXT PREVIEW", "[L] list", "Save ^S"} {
+		if strings.Contains(plain, forbid) {
+			t.Errorf("compact render must not contain %q", forbid)
 		}
 	}
 	hasToggle := false
@@ -188,24 +225,35 @@ func TestRenderChromeTooSmall50x15(t *testing.T) {
 	}
 }
 
-func TestRenderChromeDirtyDotAndDurationDelta(t *testing.T) {
+func TestRenderChromeDirtySavePill(t *testing.T) {
 	doc := sampleDoc()
 	layout := ComputeLayout(120, 36, false)
 
 	cleanOut, _ := RenderChrome(layout, sampleState(doc))
-	cleanPlain := ansi.Strip(cleanOut)
-	if strings.Contains(cleanPlain, "demo.shot ●") {
-		t.Fatal("clean doc must not display dirty dot")
+	cleanGrid := renderVirtualGrid(cleanOut, layout.Cols, layout.Rows, ' ')
+	cleanHeader := string(cleanGrid[layout.Header.Y])
+	if strings.Contains(cleanHeader, "demo.shot ●") {
+		t.Fatalf("clean doc must not display dirty dot next to filename, got %q", cleanHeader)
 	}
-	wantDelta := formatShortDuration(doc.Duration) + " → " + formatShortDuration(doc.KeptDuration())
-	if !strings.Contains(cleanPlain, wantDelta) {
-		t.Fatalf("expected duration delta %q in header", wantDelta)
+	if !strings.Contains(cleanHeader, " Saved ") {
+		t.Fatalf("clean doc must display Saved pill, got %q", cleanHeader)
+	}
+	if strings.Contains(cleanHeader, "● Save") || strings.Contains(cleanHeader, "UNSAVED") {
+		t.Fatalf("clean doc must not display unsaved save pill, got %q", cleanHeader)
 	}
 
 	doc.Rev++
 	dirtyOut, _ := RenderChrome(layout, sampleState(doc))
-	if !strings.Contains(ansi.Strip(dirtyOut), "demo.shot ●") {
-		t.Fatal("dirty doc must display dirty dot")
+	dirtyGrid := renderVirtualGrid(dirtyOut, layout.Cols, layout.Rows, ' ')
+	dirtyHeader := string(dirtyGrid[layout.Header.Y])
+	if strings.Contains(dirtyHeader, "demo.shot ●") {
+		t.Fatalf("dirty doc must not display extra dirty dot next to filename, got %q", dirtyHeader)
+	}
+	if !strings.Contains(dirtyHeader, " ● Save ") {
+		t.Fatalf("dirty doc must display '● Save' pill, got %q", dirtyHeader)
+	}
+	if strings.Contains(string(dirtyGrid[layout.Status.Y]), "Modified") {
+		t.Fatalf("status bar must not repeat Modified, got %q", string(dirtyGrid[layout.Status.Y]))
 	}
 }
 
@@ -255,12 +303,12 @@ func TestRenderChromeTruecolorAndRoundedBorders(t *testing.T) {
 	layout := ComputeLayout(120, 36, false)
 
 	cases := []struct {
-		mode     string
-		wantPill string
+		mode   string
+		forbid string
 	}{
-		{"Kitty", "● KITTY GFX"},
-		{"halfblock", "● HALFBLOCK"},
-		{"TEXT", "● TEXT PREVIEW"},
+		{"Kitty", "KITTY GFX"},
+		{"halfblock", "HALFBLOCK"},
+		{"TEXT", "TEXT PREVIEW"},
 	}
 
 	for _, tc := range cases {
@@ -286,8 +334,8 @@ func TestRenderChromeTruecolorAndRoundedBorders(t *testing.T) {
 		}
 
 		plain := ansi.Strip(out)
-		if !strings.Contains(plain, tc.wantPill) {
-			t.Errorf("mode %q missing protocol pill %q", tc.mode, tc.wantPill)
+		if strings.Contains(plain, tc.forbid) {
+			t.Errorf("mode %q must not display protocol pill %q", tc.mode, tc.forbid)
 		}
 
 		grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
@@ -296,6 +344,8 @@ func TestRenderChromeTruecolorAndRoundedBorders(t *testing.T) {
 			r    Rect
 		}{
 			{"PreviewOuter", layout.PreviewOuter},
+			{"DetailsPanel", layout.DetailsPanel},
+			{"SettingsPanel", layout.SettingsPanel},
 			{"SpansPanel", layout.SpansPanel},
 			{"Timeline", layout.Timeline},
 		} {
@@ -402,10 +452,22 @@ func TestRenderChromeClearsStaleTrackInterior(t *testing.T) {
 			checkNoStale("Ruler", layout.Ruler, true)
 			checkNoStale("Track", layout.Track, true)
 			checkNoStale("SceneLane", layout.SceneLane, true)
-			checkNoStale("ActionStrip", layout.ActionStrip, true)
 			checkNoStale("SpanStrip", layout.SpanStrip, false)
 			checkNoStale("Footer", layout.Footer, false)
 			checkNoStale("Status", layout.Status, false)
+
+			for _, panel := range []struct {
+				name string
+				r    Rect
+			}{
+				{"DetailsPanel", layout.DetailsPanel},
+				{"SettingsPanel", layout.SettingsPanel},
+			} {
+				if !panel.r.Empty() && panel.r.W > 2 && panel.r.H > 2 {
+					inner := Rect{X: panel.r.X + 1, Y: panel.r.Y + 1, W: panel.r.W - 2, H: panel.r.H - 2}
+					checkNoStale(panel.name+" interior", inner, false)
+				}
+			}
 
 			// SpansPanel interior must also be cleared (excluding col innerX where nested connector lives).
 			if !layout.SpansPanel.Empty() && layout.SpansPanel.W > 3 && layout.SpansPanel.H > 2 {
@@ -444,9 +506,9 @@ func TestRenderChromeShowHiddenAndDirtySave(t *testing.T) {
 	out, _ := RenderChrome(layout, st)
 	plain := ansi.Strip(out)
 	for _, want := range []string{
-		"● UNSAVED",
-		"Show Hidden: ON",
-		"↻ Loop OFF",
+		"● Save",
+		"Hidden ON ",
+		"Loop OFF",
 		"2×",
 	} {
 		if !strings.Contains(plain, want) {
@@ -454,7 +516,7 @@ func TestRenderChromeShowHiddenAndDirtySave(t *testing.T) {
 		}
 	}
 	if !strings.Contains(out, "\x1b[48;2;166;227;161m") {
-		t.Error("expected green highlight background on Save ^S pill when dirty")
+		t.Error("expected green highlight background on ● Save pill when dirty")
 	}
 }
 
@@ -530,11 +592,8 @@ func TestRenderChromeInfoOverlay(t *testing.T) {
 	plain := ansi.Strip(outOpen)
 	for _, want := range []string{
 		"Recording Info",
-		"demo.shot",
-		formatShortDuration(doc.Duration),
+		"80×24 · 14.3s · 142 KB",
 		formatShortDuration(doc.KeptDuration()),
-		"80×24",
-		"Kitty",
 		formatClock(doc.Trim.In),
 		formatClock(doc.Trim.EffectiveOut(doc.Duration)),
 		"3 scenes · 1 hidden · 2 marks",
@@ -544,8 +603,20 @@ func TestRenderChromeInfoOverlay(t *testing.T) {
 			t.Errorf("InfoOpen modal missing %q", want)
 		}
 	}
-	// Verify modal rounded box sits inside PreviewInner.
+	// Verify removed Graphics and duplicate File labels are omitted from the info modal.
+	var infoLines strings.Builder
 	gridOpen := renderVirtualGrid(outOpen, layout.Cols, layout.Rows, ' ')
+	for y := layout.PreviewInner.Y; y < layout.PreviewInner.Y+layout.PreviewInner.H; y++ {
+		infoLines.WriteString(string(gridOpen[y][layout.PreviewInner.X : layout.PreviewInner.X+layout.PreviewInner.W]))
+		infoLines.WriteByte('\n')
+	}
+	infoText := infoLines.String()
+	for _, forbid := range []string{"Graphics", "File", "Kitty", "demo.shot"} {
+		if strings.Contains(infoText, forbid) {
+			t.Errorf("InfoOpen modal must not contain %q (got %q)", forbid, infoText)
+		}
+	}
+	// Verify modal rounded box sits inside PreviewInner.
 	foundBox := false
 	for y := layout.PreviewInner.Y; y < layout.PreviewInner.Y+layout.PreviewInner.H; y++ {
 		for x := layout.PreviewInner.X; x < layout.PreviewInner.X+layout.PreviewInner.W; x++ {
@@ -700,7 +771,7 @@ func assertPreviewInnerUntouched(t *testing.T, out string, inner Rect) {
 func TestRenderSpanStripPrefixWidth(t *testing.T) {
 	span := SpanItem{Type: event.SpanScene, Name: "setup", Start: 0, End: 4 * time.Second}
 	spans := []SpanItem{span}
-	btnLabel := " [L] list (1) "
+	btnLabel := " List (1) "
 	btnW := ansi.StringWidth(btnLabel)
 	badge := " SCENE "
 	rest := " setup 0:00.0–0:04.0"
@@ -805,11 +876,11 @@ func TestRenderHeaderSavePillNoBoldBleed(t *testing.T) {
 
 	var b strings.Builder
 	var hits HitMap
-	renderHeader(&b, layout, st, doc.Duration, doc.KeptDuration(), &hits)
-	assertNoBoldAt(t, b.String(), " Save ^S ")
+	renderHeader(&b, layout, st, &hits)
+	assertNoBoldAt(t, b.String(), " Saved ")
 }
 
-func TestRenderSpansPanelCompactCardDurResetAndSplitHint(t *testing.T) {
+func TestRenderSpansPanelCompactCardDurResetAndSplitButton(t *testing.T) {
 	doc := sampleDoc()
 	st := sampleState(doc)
 	st.SelectedSpan = 0
@@ -826,17 +897,167 @@ func TestRenderSpansPanelCompactCardDurResetAndSplitHint(t *testing.T) {
 	assertNoBoldAt(t, out, "4.2s ")
 
 	plain := ansi.Strip(out)
-	if !strings.Contains(plain, "x Split") {
-		t.Fatalf("expected non-pill 'x Split' hint in footer, got %q", plain)
+	for _, want := range []string{" Hide ", " Unhide ", " Split "} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("expected clickable %q pill in footer, got %q", want, plain)
+		}
 	}
-	if strings.Contains(plain, " x Split ") {
-		t.Fatalf("expected 'x Split' without pill padding, got %q", plain)
+	if strings.Contains(plain, "x Split") || strings.Contains(plain, "[Tab] focus") {
+		t.Fatalf("expected shortcut hints dropped from SpansPanel, got %q", plain)
 	}
-	if strings.Contains(out, bgPill+fgMuted+" x Split ") {
-		t.Fatal("expected 'x Split' not to be styled as a pill")
+	foundSplit := false
+	for _, hr := range hits.Regions {
+		if hr.Kind == HitButton && hr.Button == BtnSplit {
+			foundSplit = true
+			break
+		}
 	}
-	if !strings.Contains(out, bgPanel+fgDim+"x Split"+ansiReset) {
-		t.Fatal("expected 'x Split' to use subtle non-pill bgPanel+fgDim styling")
+	if !foundSplit {
+		t.Fatal("expected BtnSplit HitRegion in SpansPanel footer")
+	}
+}
+
+func TestRenderChromeDetailsPanel(t *testing.T) {
+	layout := ComputeLayout(120, 36, false)
+
+	t.Run("full details with file size and cut", func(t *testing.T) {
+		// At 140x36, Spans/Details width is 40 cols (38 inner), fitting all 29 chars of Counts untruncated.
+		wide := ComputeLayout(140, 36, false)
+		doc := sampleDoc()
+		st := sampleState(doc)
+		st.Marks = []Mark{{At: time.Second, Label: "m1"}, {At: 2 * time.Second, Label: "m2"}}
+		out, _ := RenderChrome(wide, st)
+		plain := ansi.Strip(out)
+		for _, want := range []string{"80×24 · 14.3s · 142 KB", "11.7s (−2.6s)", "3 scenes · 1 hidden · 2 marks"} {
+			if !strings.Contains(plain, want) {
+				t.Errorf("DetailsPanel missing %q", want)
+			}
+		}
+	})
+
+	t.Run("omits unknown source parts and zero counts", func(t *testing.T) {
+		doc := NewDoc(10*time.Second, nil, Trim{}, nil)
+		doc.MarkSaved()
+		st := ViewState{FileName: "bare.shot", Doc: doc}
+		out, _ := RenderChrome(layout, st)
+		grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+		var panel strings.Builder
+		for y := layout.DetailsPanel.Y + 1; y < layout.DetailsPanel.Y+layout.DetailsPanel.H-1; y++ {
+			panel.WriteString(string(grid[y][layout.DetailsPanel.X+1 : layout.DetailsPanel.X+layout.DetailsPanel.W-1]))
+			panel.WriteByte('\n')
+		}
+		text := panel.String()
+		if !strings.Contains(text, "10.0s") {
+			t.Errorf("expected duration in Source, got %q", text)
+		}
+		if strings.Contains(text, "−") {
+			t.Errorf("expected no cut suffix when kept == dur, got %q", text)
+		}
+		if !strings.Contains(text, "0 spans") {
+			t.Errorf("expected '0 spans' when all counts are zero, got %q", text)
+		}
+		if strings.Contains(text, "hidden") || strings.Contains(text, "mark") {
+			t.Errorf("expected zero hidden/marks omitted, got %q", text)
+		}
+	})
+}
+
+func TestRenderChromeSettingsPanelFixedWidth(t *testing.T) {
+	doc := sampleDoc()
+	layout := ComputeLayout(120, 36, false)
+
+	var loopRect, hiddenRect Rect
+	for _, loop := range []bool{false, true} {
+		for _, showHidden := range []bool{false, true} {
+			st := sampleState(doc)
+			st.Loop = loop
+			st.ShowHidden = showHidden
+			out, hits := RenderChrome(layout, st)
+			plain := ansi.Strip(out)
+			if loop {
+				if !strings.Contains(plain, " Loop ON  ") {
+					t.Errorf("loop=%v showHidden=%v missing fixed-width ' Loop ON  '", loop, showHidden)
+				}
+			} else if !strings.Contains(plain, " Loop OFF ") {
+				t.Errorf("loop=%v showHidden=%v missing ' Loop OFF '", loop, showHidden)
+			}
+			if showHidden {
+				if !strings.Contains(plain, " Hidden ON  ") {
+					t.Errorf("loop=%v showHidden=%v missing fixed-width ' Hidden ON  '", loop, showHidden)
+				}
+			} else if !strings.Contains(plain, " Hidden OFF ") {
+				t.Errorf("loop=%v showHidden=%v missing ' Hidden OFF '", loop, showHidden)
+			}
+
+			var curLoop, curHidden Rect
+			for _, hr := range hits {
+				if hr.Kind == HitButton && hr.Button == BtnLoop {
+					curLoop = hr.Rect
+				}
+				if hr.Kind == HitButton && hr.Button == BtnShowHidden {
+					curHidden = hr.Rect
+				}
+			}
+			if curLoop.Empty() || curHidden.Empty() {
+				t.Fatalf("missing Loop/Hidden hit regions for loop=%v showHidden=%v", loop, showHidden)
+			}
+			if loopRect.Empty() {
+				loopRect, hiddenRect = curLoop, curHidden
+			} else {
+				if curLoop != loopRect {
+					t.Errorf("BtnLoop shifted for loop=%v showHidden=%v: got %+v, want %+v", loop, showHidden, curLoop, loopRect)
+				}
+				if curHidden != hiddenRect {
+					t.Errorf("BtnShowHidden shifted for loop=%v showHidden=%v: got %+v, want %+v", loop, showHidden, curHidden, hiddenRect)
+				}
+			}
+		}
+	}
+}
+
+func TestRenderChromeTransportStandardAnchors(t *testing.T) {
+	doc := sampleDoc()
+	layout := ComputeLayout(120, 36, false)
+
+	st := sampleState(doc)
+	out, _ := RenderChrome(layout, st)
+	grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+	row := string(grid[layout.Transport.Y])
+	if !strings.HasPrefix(row, " In 0:00.5") {
+		t.Errorf("expected In anchored left on transport row, got %q", row)
+	}
+	if !strings.HasSuffix(row, "Out 0:13.6 ") {
+		t.Errorf("expected Out anchored right on transport row, got %q", row)
+	}
+	if !strings.Contains(row, "Sel 0:02.0–0:03.5") {
+		t.Errorf("expected active Sel on transport row, got %q", row)
+	}
+
+	st.Selection = Selection{}
+	outNoSel, _ := RenderChrome(layout, st)
+	gridNoSel := renderVirtualGrid(outNoSel, layout.Cols, layout.Rows, ' ')
+	rowNoSel := string(gridNoSel[layout.Transport.Y])
+	if strings.Contains(rowNoSel, "Sel ") {
+		t.Errorf("expected no Sel when selection is inactive, got %q", rowNoSel)
+	}
+}
+
+func TestFormatFileSize(t *testing.T) {
+	for _, tc := range []struct {
+		in   int64
+		want string
+	}{
+		{0, ""},
+		{-10, ""},
+		{512, "512 B"},
+		{1536, "1.5 KB"},
+		{142 * 1024, "142 KB"},
+		{24 * 1024 * 1024 / 10, "2.4 MB"},
+		{3 * 1024 * 1024 * 1024, "3.0 GB"},
+	} {
+		if got := formatFileSize(tc.in); got != tc.want {
+			t.Errorf("formatFileSize(%d) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 

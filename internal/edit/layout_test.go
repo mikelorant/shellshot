@@ -61,7 +61,13 @@ func TestComputeLayoutStandard120x36(t *testing.T) {
 	if l.PreviewInner.X != 1 || l.PreviewInner.Y != 2 || l.PreviewInner.W != l.PreviewOuter.W-2 || l.PreviewInner.H != l.PreviewOuter.H-2 {
 		t.Fatalf("PreviewInner = %+v (outer %+v)", l.PreviewInner, l.PreviewOuter)
 	}
-	if l.SpansPanel.X != l.PreviewOuter.W || l.SpansPanel.X+l.SpansPanel.W != 120 {
+	if l.DetailsPanel.X != l.PreviewOuter.W || l.DetailsPanel.Y != 1 || l.DetailsPanel.H != 5 || l.DetailsPanel.X+l.DetailsPanel.W != 120 {
+		t.Fatalf("DetailsPanel = %+v (previewW=%d)", l.DetailsPanel, l.PreviewOuter.W)
+	}
+	if l.SettingsPanel.X != l.PreviewOuter.W || l.SettingsPanel.Y != 6 || l.SettingsPanel.H != 4 || l.SettingsPanel.X+l.SettingsPanel.W != 120 {
+		t.Fatalf("SettingsPanel = %+v (previewW=%d)", l.SettingsPanel, l.PreviewOuter.W)
+	}
+	if l.SpansPanel.X != l.PreviewOuter.W || l.SpansPanel.Y != 10 || l.SpansPanel.H != 12 || l.SpansPanel.X+l.SpansPanel.W != 120 {
 		t.Fatalf("SpansPanel = %+v (previewW=%d)", l.SpansPanel, l.PreviewOuter.W)
 	}
 	if l.Transport != (Rect{0, 22, 120, 1}) {
@@ -108,6 +114,12 @@ func TestComputeLayoutCompact80x24(t *testing.T) {
 	}
 	if l.Status != (Rect{0, 23, 80, 1}) {
 		t.Fatalf("Status = %+v", l.Status)
+	}
+	if !l.DetailsPanel.Empty() {
+		t.Fatalf("expected empty DetailsPanel in compact mode, got %+v", l.DetailsPanel)
+	}
+	if !l.SettingsPanel.Empty() {
+		t.Fatalf("expected empty SettingsPanel in compact mode, got %+v", l.SettingsPanel)
 	}
 	if !l.SpansPanel.Empty() {
 		t.Fatalf("expected collapsed SpansPanel, got %+v", l.SpansPanel)
@@ -237,6 +249,8 @@ func assertLayoutInBounds(t *testing.T, l Layout) {
 		{"Header", l.Header},
 		{"PreviewOuter", l.PreviewOuter},
 		{"PreviewInner", l.PreviewInner},
+		{"DetailsPanel", l.DetailsPanel},
+		{"SettingsPanel", l.SettingsPanel},
 		{"SpansPanel", l.SpansPanel},
 		{"Transport", l.Transport},
 		{"Timeline", l.Timeline},
@@ -271,6 +285,8 @@ func assertNoTopLevelOverlap(t *testing.T, l Layout) {
 	}{
 		{"Header", l.Header},
 		{"PreviewOuter", l.PreviewOuter},
+		{"DetailsPanel", l.DetailsPanel},
+		{"SettingsPanel", l.SettingsPanel},
 		{"SpansPanel", l.SpansPanel},
 		{"Transport", l.Transport},
 		{"Timeline", l.Timeline},
@@ -295,6 +311,9 @@ func assertNoTopLevelOverlap(t *testing.T, l Layout) {
 
 func assertTimelineSubRects(t *testing.T, l Layout) {
 	t.Helper()
+	if !l.ActionStrip.Empty() {
+		t.Fatalf("expected ActionStrip empty, got %+v", l.ActionStrip)
+	}
 	subs := []struct {
 		name string
 		r    Rect
@@ -302,7 +321,6 @@ func assertTimelineSubRects(t *testing.T, l Layout) {
 		{"Ruler", l.Ruler},
 		{"Track", l.Track},
 		{"SceneLane", l.SceneLane},
-		{"ActionStrip", l.ActionStrip},
 	}
 	inner := Rect{X: l.Timeline.X + 1, Y: l.Timeline.Y + 1, W: l.Timeline.W - 2, H: l.Timeline.H - 2}
 	for i, s := range subs {
@@ -317,5 +335,11 @@ func assertTimelineSubRects(t *testing.T, l Layout) {
 				t.Fatalf("timeline overlap between %s %+v and %s %+v", s.name, s.r, subs[j].name, subs[j].r)
 			}
 		}
+	}
+	if l.SceneLane.Y != l.Timeline.Y+l.Timeline.H-2 {
+		t.Fatalf("SceneLane.Y = %d, want directly above bottom border (%d)", l.SceneLane.Y, l.Timeline.Y+l.Timeline.H-2)
+	}
+	if l.Track.Y != l.Ruler.Y+1 || l.Track.Y+l.Track.H != l.SceneLane.Y {
+		t.Fatalf("Track %+v should fill between Ruler %+v and SceneLane %+v", l.Track, l.Ruler, l.SceneLane)
 	}
 }

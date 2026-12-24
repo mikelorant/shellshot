@@ -80,6 +80,13 @@ func TestLoadIndexHydratesDocAndFrames(t *testing.T) {
 	if idx.Path != path {
 		t.Errorf("Path = %q, want %q", idx.Path, path)
 	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("os.Stat(%s): %v", path, err)
+	}
+	if idx.FileSize <= 0 || idx.FileSize != fi.Size() {
+		t.Errorf("FileSize = %d, want %d (> 0)", idx.FileSize, fi.Size())
+	}
 	if !reflect.DeepEqual(idx.Head, hd) {
 		t.Errorf("Head = %+v, want %+v", idx.Head, hd)
 	}

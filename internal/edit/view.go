@@ -122,6 +122,7 @@ type ViewState struct {
 	CanRedo      bool
 	SrcCols      int
 	SrcRows      int
+	FileSize     int64
 	Truncated    bool
 	HoverButton  ButtonID
 	// Activity holds optional normalized output-activity values in [0, 1],
@@ -172,20 +173,26 @@ func RenderChrome(layout Layout, st ViewState) (string, []HitRegion) {
 		}
 	}
 
-	renderHeader(&b, layout, st, dur, kept, &hits)
-	renderPreviewFrame(&b, layout, st)
-	renderTransport(&b, layout, st, dur, kept, &hits)
+	renderHeader(&b, layout, st, &hits)
+	renderPreviewFrame(&b, layout)
+	renderTransport(&b, layout, st, dur, trimIn, trimOut, &hits)
 	renderTimeline(&b, layout, st, dur, trimIn, trimOut, viewStart, viewEnd, zoom, spans, &hits)
 
 	if layout.Mode == LayoutCompact && !layout.SpanStrip.Empty() {
 		renderSpanStrip(&b, layout, st, spans, &hits)
+	}
+	if !layout.DetailsPanel.Empty() {
+		renderDetailsPanel(&b, layout, st, dur, kept, spans)
+	}
+	if !layout.SettingsPanel.Empty() {
+		renderSettingsPanel(&b, layout, st, &hits)
 	}
 	if !layout.SpansPanel.Empty() {
 		renderSpansPanel(&b, layout, st, spans, &hits)
 	}
 
 	renderFooter(&b, layout, st)
-	renderStatus(&b, layout, st, zoom, kept)
+	renderStatus(&b, layout, st)
 
 	if st.HelpOpen {
 		renderHelpModal(&b, layout)
@@ -218,7 +225,7 @@ func renderTooSmall(b *strings.Builder, layout Layout) {
 	b.WriteString(bgCanvas + ansiBold + fgYellow + msg + ansiReset)
 }
 
-func renderHeader(b *strings.Builder, layout Layout, st ViewState, dur, kept time.Duration, hits *HitMap) {
+func renderHeader(b *strings.Builder, layout Layout, st ViewState, hits *HitMap) {
 	r := layout.Header
 	if r.Empty() {
 		return
@@ -228,41 +235,32 @@ func renderHeader(b *strings.Builder, layout Layout, st ViewState, dur, kept tim
 	if name == "" {
 		name = "untitled.shot"
 	}
-	zoom := st.Zoom
-	if zoom <= 0 {
-		zoom = 1.0
-	}
 
 	// Clear entire header row with bar surface.
 	fillRow(b, r.X, r.Y, r.W, bgBar)
 
-	// Right-aligned Save pill button (no literal [ ] brackets).
-	saveLabel := " Save ^S "
+	// Single right-aligned Save / Saved pill button.
+	saveLabel := " Saved "
+	saveStyle := bgPillGreen + fgGreen
+	if dirty {
+		saveLabel = " ● Save "
+		saveStyle = bgSaveDirty + ansiBold + fgCanvas
+	}
+	if st.HoverButton == BtnSave {
+		saveStyle = bgPillHover + ansiBold + fgWhite
+	}
 	saveW := ansi.StringWidth(saveLabel)
 	saveX := r.X + r.W - saveW - 1
 	if saveX < r.X {
 		saveX = max(r.X, r.X+r.W-saveW)
 	}
-	var saveStyle string
-	switch {
-	case st.HoverButton == BtnSave:
-		saveStyle = bgPillHover + ansiBold + fgWhite
-	case dirty:
-		saveStyle = bgSaveDirty + ansiBold + fgCanvas
-	default:
-		saveStyle = bgPill + fgMuted
-	}
 
-	// Build progressive right/left chip groups that shed cleanly when narrow.
 	availLeft := max(0, saveX-r.X-1)
 
 	left := []styledSeg{
 		{bgBar + ansiBold + fgBlue, " shellshot edit"},
 		{bgBar, " "},
 		{bgBar + ansiBold + fgBright, name},
-	}
-	if dirty {
-		left = append(left, styledSeg{bgBar + ansiBold + fgYellow, " ●"})
 	}
 	if st.Truncated {
 		left = append(left,
@@ -271,112 +269,29 @@ func renderHeader(b *strings.Builder, layout Layout, st ViewState, dur, kept tim
 		)
 	}
 
-	// Right-side tinted chips (dropped from lowest priority upward if tight).
-	type chipGroup struct {
-		segs []styledSeg
-	}
-	var chips []chipGroup
-	if dirty {
-		chips = append(chips, chipGroup{[]styledSeg{
-			{bgPillYellow + ansiBold + fgYellow, " ● UNSAVED "},
-		}})
-	} else {
-		chips = append(chips, chipGroup{[]styledSeg{
-			{bgPillGreen + fgGreen, " SAVED "},
-		}})
-	}
-	if st.SrcCols > 0 && st.SrcRows > 0 && r.W >= 88 {
-		chips = append(chips, chipGroup{[]styledSeg{
-			{bgPill + fgMuted, fmt.Sprintf(" %d×%d src ", st.SrcCols, st.SrcRows)},
-		}})
-	}
-	if dur > 0 {
-		if kept < dur {
-			chips = append(chips, chipGroup{[]styledSeg{
-				{bgBar + fgCyan, fmt.Sprintf("%s → %s", formatShortDuration(dur), formatShortDuration(kept))},
-			}})
-		} else {
-			chips = append(chips, chipGroup{[]styledSeg{
-				{bgBar + fgCyan, formatShortDuration(dur)},
-			}})
-		}
-	}
-	if r.W >= 104 {
-		chips = append(chips, chipGroup{[]styledSeg{
-			{bgPillPurple + fgPurple, fmt.Sprintf(" ZOOM %.1f× ", zoom)},
-		}})
-	}
-	if r.W >= 95 {
-		chips = append(chips, chipGroup{[]styledSeg{
-			{bgPill + fgDim, fmt.Sprintf(" %d×%d TTY ", layout.Cols, layout.Rows)},
-		}})
-	}
-	if r.W >= 112 {
-		undoStyle := bgBar + fgText
-		if !st.CanUndo {
-			undoStyle = bgBar + fgSubtle
-		}
-		redoStyle := bgBar + fgText
-		if !st.CanRedo {
-			redoStyle = bgBar + fgSubtle
-		}
-		chips = append(chips, chipGroup{[]styledSeg{
-			{undoStyle, "↩"},
-			{bgBar, " "},
-			{redoStyle, "↪"},
-		}})
-	}
-
 	leftW := segsWidth(left)
 	if leftW > availLeft {
-		// Truncate filename safely if terminal is extremely narrow.
-		nameMax := max(4, availLeft-ansi.StringWidth(" shellshot edit ")-2)
+		tornSeg := []styledSeg{}
+		tornW := 0
+		if st.Truncated {
+			tornSeg = []styledSeg{
+				{bgBar, " "},
+				{bgHiddenStrong + ansiBold + fgRed, " TORN "},
+			}
+			tornW = segsWidth(tornSeg)
+		}
+		nameMax := max(4, availLeft-ansi.StringWidth(" shellshot edit ")-tornW)
 		truncName := fitPlain(name, nameMax)
 		left = []styledSeg{
 			{bgBar + ansiBold + fgBlue, " shellshot edit"},
 			{bgBar, " "},
 			{bgBar + ansiBold + fgBright, truncName},
 		}
-		if dirty {
-			left = append(left, styledSeg{bgBar + ansiBold + fgYellow, " ●"})
-		}
-		leftW = segsWidth(left)
-	}
-
-	// Pack as many chips as fit alongside left content with a 2-col lead gap.
-	var fittedChips []styledSeg
-	budget := availLeft - leftW - 2
-	used := 0
-	for _, cg := range chips {
-		cw := segsWidth(cg.segs)
-		sep := 0
-		if used > 0 {
-			sep = 1
-		}
-		if used+sep+cw <= budget {
-			if sep > 0 {
-				fittedChips = append(fittedChips, styledSeg{bgBar, " "})
-				used += sep
-			}
-			fittedChips = append(fittedChips, cg.segs...)
-			used += cw
-		}
+		left = append(left, tornSeg...)
 	}
 
 	moveTo(b, r.X, r.Y)
 	writeSegs(b, left)
-	gap := max(0, availLeft-leftW-used)
-	if gap > 0 {
-		b.WriteString(bgBar + strings.Repeat(" ", gap))
-	}
-	if len(fittedChips) > 0 {
-		b.WriteString(ansiReset)
-		writeSegs(b, fittedChips)
-	}
-	// 1-col separator before Save pill when possible.
-	if saveX > r.X+availLeft {
-		b.WriteString(bgBar + " ")
-	}
 	writeW := min(saveW, r.X+r.W-saveX)
 	moveTo(b, saveX, r.Y)
 	b.WriteString(ansiReset + saveStyle + fitPlain(saveLabel, writeW) + ansiReset)
@@ -390,91 +305,349 @@ func renderHeader(b *strings.Builder, layout Layout, st ViewState, dur, kept tim
 	})
 }
 
-func renderPreviewFrame(b *strings.Builder, layout Layout, st ViewState) {
+func renderPreviewFrame(b *strings.Builder, layout Layout) {
 	outer := layout.PreviewOuter
 	if outer.Empty() || outer.W < 2 || outer.H < 2 {
 		return
 	}
-	mode := st.GraphicsMode
-	if mode == "" {
-		mode = "TEXT"
-	}
-
-	// Protocol pill on the right edge of the Preview top border.
-	lower := strings.ToLower(mode)
-	var pillText, pillStyle string
-	switch {
-	case strings.Contains(lower, "kitty"):
-		pillText = " ● KITTY GFX "
-		pillStyle = bgPillGreen + ansiBold + fgGreen
-	case strings.Contains(lower, "half"):
-		pillText = " ● HALFBLOCK "
-		pillStyle = bgPillCyan + ansiBold + fgCyan
-	default:
-		pillText = " ● TEXT PREVIEW "
-		pillStyle = bgPill + fgMuted
-	}
-
-	var title string
-	if strings.EqualFold(mode, "TEXT") {
-		title = "Preview"
-	} else if st.SrcCols > 0 && st.SrcRows > 0 {
-		title = fmt.Sprintf("Preview (%s · %d×%d → %d×%d cells)",
-			mode, st.SrcCols, st.SrcRows, layout.PreviewInner.W, layout.PreviewInner.H)
-	} else {
-		title = fmt.Sprintf("Preview (%s · %d×%d cells)",
-			mode, layout.PreviewInner.W, layout.PreviewInner.H)
-	}
-
-	drawBoxBorderOnlyWithPill(b, outer, title, pillText, fgBorder, fgBlue, pillStyle)
+	drawBoxBorderOnly(b, outer, "Preview", fgBorder, fgBlue)
 }
 
-func renderTransport(b *strings.Builder, layout Layout, st ViewState, dur, kept time.Duration, hits *HitMap) {
+func renderDetailsPanel(b *strings.Builder, layout Layout, st ViewState, dur, kept time.Duration, spans []SpanItem) {
+	p := layout.DetailsPanel
+	if p.Empty() || p.W < 4 || p.H < 3 {
+		return
+	}
+	drawBox(b, p, "Details", fgBorder, fgBlue, bgPanel)
+
+	innerX := p.X + 1
+	innerY := p.Y + 1
+	innerW := p.W - 2
+	innerH := p.H - 2
+
+	type detailRow struct {
+		label string
+		segs  []styledSeg
+	}
+
+	keptSegs := []styledSeg{{bgPanel + fgGreen, formatShortDuration(kept)}}
+	if dur > 0 && kept < dur {
+		cut := dur - kept
+		keptSegs = append(keptSegs, styledSeg{bgPanel + fgRed, fmt.Sprintf(" (−%s)", formatShortDuration(cut))})
+	}
+
+	rows := []detailRow{
+		{"Source", []styledSeg{{bgPanel + fgText, formatSourceSummary(st.SrcCols, st.SrcRows, dur, st.FileSize)}}},
+		{"Kept  ", keptSegs},
+		{"Counts", []styledSeg{{bgPanel + fgText, formatCounts(spans, st.Marks)}}},
+	}
+
+	for i := 0; i < len(rows) && i < innerH; i++ {
+		prefix := " " + rows[i].label + "  "
+		valBudget := max(0, innerW-ansi.StringWidth(prefix))
+		if valBudget <= 0 {
+			continue
+		}
+		moveTo(b, innerX, innerY+i)
+		b.WriteString(bgPanel + fgMuted + prefix)
+		rem := valBudget
+		for _, seg := range rows[i].segs {
+			if rem <= 0 {
+				break
+			}
+			txt := fitPlain(seg.text, rem)
+			b.WriteString(seg.style + txt)
+			rem -= ansi.StringWidth(txt)
+		}
+		b.WriteString(ansiReset)
+	}
+}
+
+func renderSettingsPanel(b *strings.Builder, layout Layout, st ViewState, hits *HitMap) {
+	p := layout.SettingsPanel
+	if p.Empty() || p.W < 4 || p.H < 3 {
+		return
+	}
+	drawBox(b, p, "Settings", fgBorder, fgBlue, bgPanel)
+
+	innerX := p.X + 1
+	innerY := p.Y + 1
+	innerW := p.W - 2
+	innerH := p.H - 2
+
+	// Row 1: Speed selector (clickable BtnSpeed cycles speed).
+	if innerH >= 1 {
+		speed := st.Speed
+		if speed <= 0 {
+			speed = 1
+		}
+		speeds := []float64{0.5, 1, 2, 4}
+		label := " Speed   "
+		sep := "  "
+		if innerW < 27 {
+			label = " Speed  "
+			sep = " "
+		}
+		labelW := ansi.StringWidth(label)
+		moveTo(b, innerX, innerY)
+		b.WriteString(bgPanel + fgMuted + label + ansiReset)
+
+		sx := innerX + labelW
+		groupStart := sx
+		groupW := 0
+		for i, sp := range speeds {
+			if i > 0 {
+				if sx+ansi.StringWidth(sep) > innerX+innerW {
+					break
+				}
+				b.WriteString(bgPanel + sep)
+				sx += ansi.StringWidth(sep)
+				groupW += ansi.StringWidth(sep)
+			}
+			lbl := fmt.Sprintf("%g×", sp)
+			lw := ansi.StringWidth(lbl)
+			if sx+lw > innerX+innerW {
+				break
+			}
+			isCurrent := math.Abs(speed-sp) < 0.01
+			style := bgPanel + fgDim
+			if isCurrent {
+				style = bgPillBlue + ansiBold + fgBlue
+			}
+			if st.HoverButton == BtnSpeed && isCurrent {
+				style = bgPillHover + ansiBold + fgWhite
+			}
+			b.WriteString(style + lbl + ansiReset)
+			sx += lw
+			groupW += lw
+		}
+		if groupW > 0 {
+			addBoundedHit(hits, layout, HitRegion{
+				Kind:     HitButton,
+				Rect:     Rect{X: groupStart, Y: innerY, W: groupW, H: 1},
+				Button:   BtnSpeed,
+				SpanIdx:  -1,
+				Priority: hitPriorityButton,
+			})
+		}
+	}
+
+	// Row 2: Loop and Hidden toggles side-by-side with fixed-width "ON " padding.
+	if innerH >= 2 {
+		toggleY := innerY + 1
+
+		loopLabel := " Loop OFF "
+		loopStyle := bgPill + fgMuted
+		if st.Loop {
+			loopLabel = " Loop ON  "
+			loopStyle = bgPillGreen + ansiBold + fgGreen
+		}
+		if st.HoverButton == BtnLoop {
+			loopStyle = bgPillHover + ansiBold + fgWhite
+		}
+
+		hiddenLabel := " Hidden OFF "
+		hiddenStyle := bgPill + fgMuted
+		if st.ShowHidden {
+			hiddenLabel = " Hidden ON  "
+			hiddenStyle = bgHiddenStrong + ansiBold + fgRed
+		}
+		if st.HoverButton == BtnShowHidden {
+			hiddenStyle = bgPillHover + ansiBold + fgWhite
+		}
+
+		px := innerX + 1
+		toggles := []struct {
+			id    ButtonID
+			label string
+			style string
+		}{
+			{BtnLoop, loopLabel, loopStyle},
+			{BtnShowHidden, hiddenLabel, hiddenStyle},
+		}
+		for _, tg := range toggles {
+			tw := ansi.StringWidth(tg.label)
+			if px+tw > innerX+innerW {
+				break
+			}
+			moveTo(b, px, toggleY)
+			b.WriteString(tg.style + tg.label + ansiReset)
+			addBoundedHit(hits, layout, HitRegion{
+				Kind:     HitButton,
+				Rect:     Rect{X: px, Y: toggleY, W: tw, H: 1},
+				Button:   tg.id,
+				SpanIdx:  -1,
+				Priority: hitPriorityButton,
+			})
+			px += tw + 1
+		}
+	}
+}
+
+func renderTransport(b *strings.Builder, layout Layout, st ViewState, dur, trimIn, trimOut time.Duration, hits *HitMap) {
 	r := layout.Transport
 	if r.Empty() {
 		return
 	}
-	compact := r.W < 96
-
 	fillRow(b, r.X, r.Y, r.W, bgBar)
 
+	if layout.Mode == LayoutStandard {
+		renderTransportStandard(b, layout, st, dur, trimIn, trimOut, hits)
+		return
+	}
+	renderTransportCompact(b, layout, st, dur, hits)
+}
+
+func renderTransportStandard(b *strings.Builder, layout Layout, st ViewState, dur, trimIn, trimOut time.Duration, hits *HitMap) {
+	r := layout.Transport
 	type pillBtn struct {
-		id     ButtonID
-		label  string
-		style  string
-		active bool
+		id    ButtonID
+		label string
+		style string
 	}
 
 	playLabel := " ▶ Play "
 	if st.Playing {
 		playLabel = " ⏸ Pause "
 	}
-	if compact {
-		if st.Playing {
-			playLabel = " ⏸ "
-		} else {
-			playLabel = " ▶ "
-		}
-	}
-
 	playStyle := bgPrimaryBtn + ansiBold + fgCanvas
 	if st.HoverButton == BtnPlay {
 		playStyle = bgSaveDirty + ansiBold + fgCanvas
 	}
-
 	navStyle := func(id ButtonID) string {
 		if st.HoverButton == id {
 			return bgPillHover + ansiBold + fgWhite
 		}
 		return bgPill + fgText
 	}
+	btns := []pillBtn{
+		{BtnPrev, " ⏮ ", navStyle(BtnPrev)},
+		{BtnStepBack, " ⏴ ", navStyle(BtnStepBack)},
+		{BtnPlay, playLabel, playStyle},
+		{BtnStepFwd, " ⏵ ", navStyle(BtnStepFwd)},
+		{BtnNext, " ⏭ ", navStyle(BtnNext)},
+	}
 
+	// Anchored In (left) and Out (right).
+	inSegs := []styledSeg{
+		{bgBar + fgMuted, "In "},
+		{bgBar + fgYellow, formatClock(trimIn)},
+	}
+	inW := segsWidth(inSegs)
+	inX := r.X + 1
+	moveTo(b, inX, r.Y)
+	writeSegs(b, inSegs)
+	b.WriteString(ansiReset)
+
+	effOut := effectiveTrimOut(dur, trimOut)
+	outSegs := []styledSeg{
+		{bgBar + fgMuted, "Out "},
+		{bgBar + fgYellow, formatClock(effOut)},
+	}
+	outW := segsWidth(outSegs)
+	outX := r.X + r.W - 1 - outW
+	if outX > inX+inW {
+		moveTo(b, outX, r.Y)
+		writeSegs(b, outSegs)
+		b.WriteString(ansiReset)
+	}
+
+	// Centered group: playback buttons + timecode + active selection (if it fits).
+	btnsW := 0
+	for i, btn := range btns {
+		btnsW += ansi.StringWidth(btn.label)
+		if i+1 < len(btns) {
+			btnsW++
+		}
+	}
+	playhead := clampDuration(st.Playhead, 0, max(dur, st.Playhead))
+	tcSegs := []styledSeg{
+		{bgBar + ansiBold + fgBright, formatTimecode(playhead)},
+		{bgBar + fgMuted, " / " + formatTimecode(dur)},
+	}
+	tcW := segsWidth(tcSegs)
+
+	var selSegs []styledSeg
+	selW := 0
+	if st.Selection.HasSel {
+		lo, hi := st.Selection.Normalized()
+		selText := fmt.Sprintf(" Sel %s–%s ", formatClock(lo), formatClock(hi))
+		selSegs = []styledSeg{{bgPillBlue + fgCyan, selText}}
+		selW = ansi.StringWidth(selText)
+	}
+
+	centerLeft := inX + inW + 2
+	centerRight := outX - 2
+	avail := max(0, centerRight-centerLeft)
+
+	groupW := btnsW + 2 + tcW
+	includeSel := false
+	if selW > 0 && groupW+2+selW <= avail {
+		groupW += 2 + selW
+		includeSel = true
+	}
+
+	gx := centerLeft + max(0, (avail-groupW)/2)
+	for _, btn := range btns {
+		w := ansi.StringWidth(btn.label)
+		if gx+w > centerRight {
+			break
+		}
+		moveTo(b, gx, r.Y)
+		b.WriteString(btn.style + btn.label + ansiReset)
+		addBoundedHit(hits, layout, HitRegion{
+			Kind:     HitButton,
+			Rect:     Rect{X: gx, Y: r.Y, W: w, H: 1},
+			Button:   btn.id,
+			SpanIdx:  -1,
+			Priority: hitPriorityButton,
+		})
+		gx += w + 1
+	}
+
+	// Gap after last button (already incremented by 1).
+	gx++
+	if gx+tcW <= centerRight {
+		moveTo(b, gx, r.Y)
+		writeSegs(b, tcSegs)
+		b.WriteString(ansiReset)
+		gx += tcW + 2
+		if includeSel && gx+selW <= centerRight {
+			moveTo(b, gx, r.Y)
+			writeSegs(b, selSegs)
+			b.WriteString(ansiReset)
+		}
+	}
+}
+
+func renderTransportCompact(b *strings.Builder, layout Layout, st ViewState, dur time.Duration, hits *HitMap) {
+	r := layout.Transport
+	type pillBtn struct {
+		id    ButtonID
+		label string
+		style string
+	}
+
+	playLabel := " ▶ "
+	if st.Playing {
+		playLabel = " ⏸ "
+	}
+	playStyle := bgPrimaryBtn + ansiBold + fgCanvas
+	if st.HoverButton == BtnPlay {
+		playStyle = bgSaveDirty + ansiBold + fgCanvas
+	}
+	navStyle := func(id ButtonID) string {
+		if st.HoverButton == id {
+			return bgPillHover + ansiBold + fgWhite
+		}
+		return bgPill + fgText
+	}
 	leftBtns := []pillBtn{
-		{BtnPrev, " ⏮ ", navStyle(BtnPrev), false},
-		{BtnStepBack, " ⏴ ", navStyle(BtnStepBack), false},
-		{BtnPlay, playLabel, playStyle, st.Playing},
-		{BtnStepFwd, " ⏵ ", navStyle(BtnStepFwd), false},
-		{BtnNext, " ⏭ ", navStyle(BtnNext), false},
+		{BtnPrev, " ⏮ ", navStyle(BtnPrev)},
+		{BtnStepBack, " ⏴ ", navStyle(BtnStepBack)},
+		{BtnPlay, playLabel, playStyle},
+		{BtnStepFwd, " ⏵ ", navStyle(BtnStepFwd)},
+		{BtnNext, " ⏭ ", navStyle(BtnNext)},
 	}
 
 	x := r.X + 1
@@ -495,94 +668,48 @@ func renderTransport(b *strings.Builder, layout Layout, st ViewState, dur, kept 
 		x += w + 1
 	}
 
-	// Build right-side control pills (speed group, loop pill, show-hidden pill).
 	speed := st.Speed
 	if speed <= 0 {
 		speed = 1
 	}
-
-	var speedSegs []styledSeg
-	var speedW int
-	if !compact {
-		speeds := []float64{0.5, 1, 2, 4}
-		speedSegs = append(speedSegs, styledSeg{bgPanel, " "})
-		for i, sp := range speeds {
-			lbl := fmt.Sprintf("%g×", sp)
-			if i > 0 {
-				speedSegs = append(speedSegs, styledSeg{bgPanel, " "})
-			}
-			isCurrent := math.Abs(speed-sp) < 0.01
-			style := bgPanel + fgDim
-			if isCurrent {
-				style = bgPillBlue + ansiBold + fgBlue
-			}
-			if st.HoverButton == BtnSpeed && isCurrent {
-				style = bgPillHover + ansiBold + fgWhite
-			}
-			speedSegs = append(speedSegs, styledSeg{style, lbl})
-		}
-		speedSegs = append(speedSegs, styledSeg{bgPanel, " "})
-		speedW = segsWidth(speedSegs)
-	} else {
-		lbl := fmt.Sprintf(" %g× ", speed)
-		style := bgPill + fgText
-		if math.Abs(speed-1) > 0.01 {
-			style = bgPillBlue + ansiBold + fgBlue
-		}
-		if st.HoverButton == BtnSpeed {
-			style = bgPillHover + ansiBold + fgWhite
-		}
-		speedSegs = []styledSeg{{style, lbl}}
-		speedW = ansi.StringWidth(lbl)
+	speedLabel := fmt.Sprintf(" %g× ", speed)
+	speedStyle := bgPill + fgText
+	if math.Abs(speed-1) > 0.01 {
+		speedStyle = bgPillBlue + ansiBold + fgBlue
+	}
+	if st.HoverButton == BtnSpeed {
+		speedStyle = bgPillHover + ansiBold + fgWhite
 	}
 
-	loopLabel := " ↻ Loop OFF "
+	loopLabel := " ↻ OFF "
 	loopStyle := bgPill + fgMuted
 	if st.Loop {
-		loopLabel = " ↻ Loop ON  "
+		loopLabel = " ↻ ON  "
 		loopStyle = bgPillGreen + ansiBold + fgGreen
-	}
-	if compact {
-		if st.Loop {
-			loopLabel = " ↻ ON  "
-		} else {
-			loopLabel = " ↻ OFF "
-		}
 	}
 	if st.HoverButton == BtnLoop {
 		loopStyle = bgPillHover + ansiBold + fgWhite
 	}
 
-	hiddenLabel := " Show Hidden: OFF "
+	hiddenLabel := " 👁 OFF "
 	hiddenStyle := bgPill + fgMuted
 	if st.ShowHidden {
-		hiddenLabel = " Show Hidden: ON  "
+		hiddenLabel = " 👁 ON  "
 		hiddenStyle = bgHiddenStrong + ansiBold + fgRed
-	}
-	if compact {
-		if st.ShowHidden {
-			hiddenLabel = " 👁 ON  "
-		} else {
-			hiddenLabel = " 👁 OFF "
-		}
 	}
 	if st.HoverButton == BtnShowHidden {
 		hiddenStyle = bgPillHover + ansiBold + fgWhite
 	}
 
-	rightControls := []struct {
-		id    ButtonID
-		segs  []styledSeg
-		width int
-	}{
-		{BtnSpeed, speedSegs, speedW},
-		{BtnLoop, []styledSeg{{loopStyle, loopLabel}}, ansi.StringWidth(loopLabel)},
-		{BtnShowHidden, []styledSeg{{hiddenStyle, hiddenLabel}}, ansi.StringWidth(hiddenLabel)},
+	rightControls := []pillBtn{
+		{BtnSpeed, speedLabel, speedStyle},
+		{BtnLoop, loopLabel, loopStyle},
+		{BtnShowHidden, hiddenLabel, hiddenStyle},
 	}
 
 	rightTotal := 0
 	for i, rc := range rightControls {
-		rightTotal += rc.width
+		rightTotal += ansi.StringWidth(rc.label)
 		if i+1 < len(rightControls) {
 			rightTotal++
 		}
@@ -591,23 +718,22 @@ func renderTransport(b *strings.Builder, layout Layout, st ViewState, dur, kept 
 	if rightStart > x {
 		rx := rightStart
 		for _, rc := range rightControls {
+			w := ansi.StringWidth(rc.label)
 			moveTo(b, rx, r.Y)
-			writeSegs(b, rc.segs)
-			b.WriteString(ansiReset)
+			b.WriteString(rc.style + rc.label + ansiReset)
 			addBoundedHit(hits, layout, HitRegion{
 				Kind:     HitButton,
-				Rect:     Rect{X: rx, Y: r.Y, W: rc.width, H: 1},
+				Rect:     Rect{X: rx, Y: r.Y, W: w, H: 1},
 				Button:   rc.id,
 				SpanIdx:  -1,
 				Priority: hitPriorityButton,
 			})
-			rx += rc.width + 1
+			rx += w + 1
 		}
 	} else {
 		rightStart = r.X + r.W
 	}
 
-	// Middle timecode + kept pill.
 	avail := rightStart - x - 2
 	if avail >= 10 {
 		playhead := clampDuration(st.Playhead, 0, max(dur, st.Playhead))
@@ -618,17 +744,6 @@ func renderTransport(b *strings.Builder, layout Layout, st ViewState, dur, kept 
 			{bgBar + fgMuted, tot},
 		}
 		tcW := segsWidth(segs)
-		if !compact && kept > 0 {
-			keptPill := fmt.Sprintf(" kept: %s ", formatShortDuration(kept))
-			kw := ansi.StringWidth(keptPill)
-			if tcW+2+kw <= avail {
-				segs = append(segs,
-					styledSeg{bgBar, "  "},
-					styledSeg{bgPillGreen + fgGreen, keptPill},
-				)
-				tcW += 2 + kw
-			}
-		}
 		if tcW <= avail {
 			tx := x + 1 + max(0, (avail-tcW)/2)
 			moveTo(b, tx, r.Y)
@@ -656,17 +771,13 @@ func renderTimeline(
 		return
 	}
 
-	title := fmt.Sprintf("Timeline (zoom %.1fx)", zoom)
-	if tl.W >= 86 {
-		title = fmt.Sprintf("Timeline (zoom %.1fx · drag ruler=scrub · drag [ ]=trim · drag bar=select)", zoom)
-	}
+	title := fmt.Sprintf("Timeline (zoom %.1f×)", zoom)
 	// Always clear every interior row with bgPanel so stale glyphs (e.g. │) never linger.
 	drawBox(b, tl, title, fgBorder, fgBlue, bgPanel)
 
 	renderRuler(b, layout.Ruler, viewStart, viewEnd, st.Marks)
 	renderTrack(b, layout, st, dur, trimIn, trimOut, viewStart, viewEnd, spans, hits)
 	renderSceneLane(b, layout, st, viewStart, viewEnd, spans, hits)
-	renderActionStrip(b, layout, st, trimIn, trimOut, spans, hits)
 }
 
 func renderRuler(b *strings.Builder, ruler Rect, viewStart, viewEnd time.Duration, marks []Mark) {
@@ -1146,109 +1257,6 @@ func renderSceneLane(
 	}
 }
 
-func renderActionStrip(
-	b *strings.Builder,
-	layout Layout,
-	st ViewState,
-	trimIn, trimOut time.Duration,
-	spans []SpanItem,
-	hits *HitMap,
-) {
-	strip := layout.ActionStrip
-	if strip.Empty() {
-		return
-	}
-	fillRow(b, strip.X, strip.Y, strip.W, bgPanel)
-
-	// Keep exact lowercase [h] / [u] hint labels in padded pills.
-	hideLabel := " [h] Hide sel "
-	unhideLabel := " [u] Unhide "
-	hideW := ansi.StringWidth(hideLabel)
-	unhideW := ansi.StringWidth(unhideLabel)
-
-	unhideX := strip.X + strip.W - unhideW
-	hideX := unhideX - 1 - hideW
-
-	leftBudget := max(0, hideX-strip.X-1)
-	if leftBudget > 0 {
-		var segs []styledSeg
-		addPill := func(style, text string) {
-			curW := segsWidth(segs)
-			sep := 0
-			if curW > 0 {
-				sep = 1
-			}
-			tw := ansi.StringWidth(text)
-			if curW+sep+tw <= leftBudget {
-				if sep > 0 {
-					segs = append(segs, styledSeg{bgPanel, " "})
-				}
-				segs = append(segs, styledSeg{style, text})
-			}
-		}
-
-		addPill(bgPillYellow+fgYellow, fmt.Sprintf(" In %s ", formatClock(trimIn)))
-		addPill(bgPillYellow+fgYellow, fmt.Sprintf(" Out %s ", formatClock(trimOut)))
-
-		if st.Selection.HasSel {
-			lo, hi := st.Selection.Normalized()
-			addPill(bgPillBlue+fgCyan, fmt.Sprintf(" Sel %s–%s ", formatClock(lo), formatClock(hi)))
-		}
-
-		hiddenCount := 0
-		var hiddenDur time.Duration
-		for _, s := range spans {
-			if s.Type == event.SpanHidden {
-				hiddenCount++
-				hiddenDur += s.Duration()
-			}
-		}
-		if hiddenCount > 0 {
-			addPill(bgHidden+fgRed, fmt.Sprintf(" Hidden: %d (−%s) ", hiddenCount, formatShortDuration(hiddenDur)))
-		}
-
-		if len(segs) > 0 {
-			moveTo(b, strip.X, strip.Y)
-			writeSegs(b, segs)
-			b.WriteString(ansiReset)
-		}
-	}
-
-	if hideX >= strip.X {
-		hideStyle := bgPill + fgText
-		if st.Selection.HasSel {
-			hideStyle = bgHiddenStrong + ansiBold + fgRed
-		}
-		if st.HoverButton == BtnHideSel {
-			hideStyle = bgPillHover + ansiBold + fgWhite
-		}
-		moveTo(b, hideX, strip.Y)
-		b.WriteString(hideStyle + hideLabel + ansiReset)
-		addBoundedHit(hits, layout, HitRegion{
-			Kind:     HitButton,
-			Rect:     Rect{X: hideX, Y: strip.Y, W: hideW, H: 1},
-			Button:   BtnHideSel,
-			SpanIdx:  -1,
-			Priority: hitPriorityButton,
-		})
-	}
-	if unhideX >= strip.X {
-		unhideStyle := bgPill + fgText
-		if st.HoverButton == BtnUnhide {
-			unhideStyle = bgPillHover + ansiBold + fgWhite
-		}
-		moveTo(b, unhideX, strip.Y)
-		b.WriteString(unhideStyle + unhideLabel + ansiReset)
-		addBoundedHit(hits, layout, HitRegion{
-			Kind:     HitButton,
-			Rect:     Rect{X: unhideX, Y: strip.Y, W: unhideW, H: 1},
-			Button:   BtnUnhide,
-			SpanIdx:  -1,
-			Priority: hitPriorityButton,
-		})
-	}
-}
-
 func renderSpanStrip(b *strings.Builder, layout Layout, st ViewState, spans []SpanItem, hits *HitMap) {
 	r := layout.SpanStrip
 	if r.Empty() {
@@ -1256,7 +1264,7 @@ func renderSpanStrip(b *strings.Builder, layout Layout, st ViewState, spans []Sp
 	}
 	fillRow(b, r.X, r.Y, r.W, bgBar)
 
-	btnLabel := fmt.Sprintf(" [L] list (%d) ", len(spans))
+	btnLabel := fmt.Sprintf(" List (%d) ", len(spans))
 	btnW := ansi.StringWidth(btnLabel)
 	btnX := max(r.X, r.X+r.W-btnW-1)
 	btnStyle := bgPill + fgText
@@ -1317,23 +1325,7 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 		borderColor = fgBlue
 	}
 	title := fmt.Sprintf("Spans (%d)", len(spans))
-	rightPill := ""
-	rightPillStyle := bgPanel + fgDim
-	if p.W >= 30 {
-		rightPill = " [Tab] focus "
-		if st.FocusSpans {
-			rightPillStyle = bgPillBlue + fgBlue
-		}
-	}
 	drawBox(b, p, title, borderColor, fgBlue, bgPanel)
-	if rightPill != "" && p.W >= 30 {
-		pw := ansi.StringWidth(rightPill)
-		px := p.X + p.W - 2 - pw
-		if px > p.X+len(title)+5 {
-			moveTo(b, px, p.Y)
-			b.WriteString(rightPillStyle + rightPill + ansiReset)
-		}
-	}
 
 	innerX := p.X + 1
 	innerY := p.Y + 1
@@ -1587,13 +1579,20 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 		if st.HoverButton == BtnUnhide {
 			unhideStyle = bgPillHover + ansiBold + fgWhite
 		}
+		splitStyle := bgPill + fgText
+		if st.HoverButton == BtnSplit {
+			splitStyle = bgPillHover + ansiBold + fgWhite
+		}
 		pills := []panelPill{
-			{BtnHideSel, " h Hide ", hideStyle},
-			{BtnUnhide, " u Unhide ", unhideStyle},
-			{BtnNone, "x Split", bgPanel + fgDim},
+			{BtnHideSel, " Hide ", hideStyle},
+			{BtnUnhide, " Unhide ", unhideStyle},
+			{BtnSplit, " Split ", splitStyle},
 		}
 
 		px := innerX + 1
+		if innerW < 25 {
+			px = innerX
+		}
 		for _, pl := range pills {
 			pw := ansi.StringWidth(pl.label)
 			if px+pw > innerX+innerW {
@@ -1601,15 +1600,13 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 			}
 			moveTo(b, px, btnY)
 			b.WriteString(pl.style + pl.label + ansiReset)
-			if pl.id != BtnNone {
-				addBoundedHit(hits, layout, HitRegion{
-					Kind:     HitButton,
-					Rect:     Rect{X: px, Y: btnY, W: pw, H: 1},
-					Button:   pl.id,
-					SpanIdx:  -1,
-					Priority: hitPriorityButton,
-				})
-			}
+			addBoundedHit(hits, layout, HitRegion{
+				Kind:     HitButton,
+				Rect:     Rect{X: px, Y: btnY, W: pw, H: 1},
+				Button:   pl.id,
+				SpanIdx:  -1,
+				Priority: hitPriorityButton,
+			})
 			px += pw + 1
 		}
 	}
@@ -1656,24 +1653,18 @@ func renderFooter(b *strings.Builder, layout Layout, st ViewState) {
 			{"Spc", "play", false},
 			{"[/]", "trim", false},
 			{"h", "hide", false},
-			{"u", "unhide", false},
 			{"L", "list", false},
 			{"^S", "save", false},
 			{"?", "help", false},
-			{"q", "quit", false},
 		}
 	default:
 		pairs = []hintPair{
 			{"Space", "play", false},
-			{",/.", "step", false},
 			{"[/]", "trim", false},
-			{"←/→", "scrub", false},
 			{"h", "hide", false},
 			{"u", "unhide", false},
-			{"n/p", "jump", false},
-			{"+/-", "zoom", false},
+			{"x", "split", false},
 			{"^Z", "undo", !st.CanUndo},
-			{"^Y", "redo", !st.CanRedo},
 			{"^S", "save", false},
 			{"q", "quit", false},
 			{"?", "help", false},
@@ -1717,7 +1708,7 @@ func renderFooter(b *strings.Builder, layout Layout, st ViewState) {
 	}
 }
 
-func renderStatus(b *strings.Builder, layout Layout, st ViewState, zoom float64, kept time.Duration) {
+func renderStatus(b *strings.Builder, layout Layout, st ViewState) {
 	r := layout.Status
 	if r.Empty() {
 		return
@@ -1740,30 +1731,13 @@ func renderStatus(b *strings.Builder, layout Layout, st ViewState, zoom float64,
 	default:
 		fillRow(b, r.X, r.Y, r.W, bgBar)
 		dotFg := fgGreen
-		state := "Ready"
-		if st.Doc != nil && st.Doc.Dirty() {
-			dotFg = fgYellow
-			state = "Modified"
-		}
-		meta := fmt.Sprintf(" · zoom %.1f× · kept %s", zoom, formatShortDuration(kept))
+		msg := "Ready"
 		if st.Truncated {
-			meta += " · torn tail (use -o to save)"
-		}
-		right := fmt.Sprintf("%d×%d %s ", layout.Cols, layout.Rows, layout.Mode.String())
-		rightW := ansi.StringWidth(right)
-		leftMax := max(0, r.W-rightW-1)
-		leftSegs := []styledSeg{
-			{bgBar + dotFg, " ● "},
-			{bgBar + fgText, state},
-			{bgBar + fgMuted, fitPlain(meta, max(0, leftMax-3-ansi.StringWidth(state)))},
+			dotFg = fgRed
+			msg = "Torn tail — use -o to save"
 		}
 		moveTo(b, r.X, r.Y)
-		writeSegs(b, leftSegs)
-		if rightW < r.W {
-			moveTo(b, r.X+r.W-rightW, r.Y)
-			b.WriteString(bgBar + fgDim + right)
-		}
-		b.WriteString(ansiReset)
+		b.WriteString(bgBar + dotFg + " ● " + fgText + fitPlain(msg, max(0, r.W-3)) + ansiReset)
 	}
 }
 
@@ -1816,37 +1790,20 @@ func renderInfoOverlay(
 	dur, kept, trimIn, trimOut time.Duration,
 	spans []SpanItem,
 ) {
-	fileName := st.FileName
-	if fileName == "" {
-		fileName = "untitled.shot"
+	keptText := formatShortDuration(kept)
+	if dur > 0 && kept < dur {
+		keptText = fmt.Sprintf("%s (−%s)", keptText, formatShortDuration(dur-kept))
 	}
-	dims := "—"
-	if st.SrcCols > 0 && st.SrcRows > 0 {
-		dims = fmt.Sprintf("%d×%d", st.SrcCols, st.SrcRows)
-	}
-	mode := st.GraphicsMode
-	if mode == "" {
-		mode = "text"
-	}
-	sceneCount, hiddenCount := 0, 0
-	for _, s := range spans {
-		if s.Type == event.SpanHidden {
-			hiddenCount++
-		} else {
-			sceneCount++
-		}
-	}
+	effOut := effectiveTrimOut(dur, trimOut)
 	type infoRow struct {
 		label string
 		val   string
 	}
 	rows := []infoRow{
-		{"File    ", fileName},
-		{"Duration", fmt.Sprintf("%s (kept %s)", formatShortDuration(dur), formatShortDuration(kept))},
-		{"Size    ", dims},
-		{"Graphics", mode},
-		{"Trim    ", fmt.Sprintf("%s → %s", formatClock(trimIn), formatClock(trimOut))},
-		{"Counts  ", fmt.Sprintf("%d scenes · %d hidden · %d marks", sceneCount, hiddenCount, len(st.Marks))},
+		{"Source", formatSourceSummary(st.SrcCols, st.SrcRows, dur, st.FileSize)},
+		{"Kept  ", keptText},
+		{"Trim  ", fmt.Sprintf("%s → %s", formatClock(trimIn), formatClock(effOut))},
+		{"Counts", formatCounts(spans, st.Marks)},
 	}
 	area := layout.PreviewInner
 	if area.W < 30 || area.H < len(rows)+4 {
@@ -2082,6 +2039,84 @@ func spanTypeLabel(t event.SpanType) string {
 		return "hidden"
 	}
 	return "scene"
+}
+
+func formatFileSize(n int64) string {
+	if n <= 0 {
+		return ""
+	}
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case n < kb:
+		return fmt.Sprintf("%d B", n)
+	case n < mb:
+		val := float64(n) / kb
+		if val < 10 {
+			return fmt.Sprintf("%.1f KB", val)
+		}
+		return fmt.Sprintf("%.0f KB", val)
+	case n < gb:
+		return fmt.Sprintf("%.1f MB", float64(n)/mb)
+	default:
+		return fmt.Sprintf("%.1f GB", float64(n)/gb)
+	}
+}
+
+func formatSourceSummary(srcCols, srcRows int, dur time.Duration, fileSize int64) string {
+	var parts []string
+	if srcCols > 0 && srcRows > 0 {
+		parts = append(parts, fmt.Sprintf("%d×%d", srcCols, srcRows))
+	}
+	if dur > 0 {
+		parts = append(parts, formatShortDuration(dur))
+	}
+	if sz := formatFileSize(fileSize); sz != "" {
+		parts = append(parts, sz)
+	}
+	if len(parts) == 0 {
+		return "—"
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatCounts(spans []SpanItem, marks []Mark) string {
+	sceneCount, hiddenCount := 0, 0
+	for _, s := range spans {
+		if s.Type == event.SpanHidden {
+			hiddenCount++
+		} else {
+			sceneCount++
+		}
+	}
+	var parts []string
+	if sceneCount == 1 {
+		parts = append(parts, "1 scene")
+	} else if sceneCount > 1 {
+		parts = append(parts, fmt.Sprintf("%d scenes", sceneCount))
+	}
+	if hiddenCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d hidden", hiddenCount))
+	}
+	if len(marks) == 1 {
+		parts = append(parts, "1 mark")
+	} else if len(marks) > 1 {
+		parts = append(parts, fmt.Sprintf("%d marks", len(marks)))
+	}
+	if len(parts) == 0 {
+		return "0 spans"
+	}
+	return strings.Join(parts, " · ")
+}
+
+func effectiveTrimOut(dur, trimOut time.Duration) time.Duration {
+	if trimOut <= 0 || trimOut > dur {
+		return dur
+	}
+	return trimOut
 }
 
 func formatShortDuration(d time.Duration) string {
