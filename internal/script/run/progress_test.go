@@ -108,3 +108,18 @@ func TestOnProgressOfAnEmptyScriptHasNoSteps(t *testing.T) {
 		t.Errorf("progress = %v, want %v", got, want)
 	}
 }
+
+func TestOnProgressKeepsHiddenScopeDuringTrailingDrain(t *testing.T) {
+	got, err := progressOf(t, "hidden quit {\n  run exit\n}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Progress{
+		{0, 1, "hidden"},
+		{1, 1, "hidden"},
+		{1, 1, ""},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("progress = %v, want %v", got, want)
+	}
+}

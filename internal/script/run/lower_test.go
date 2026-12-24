@@ -713,3 +713,145 @@ func TestLowerHiddenKeepsSettleAndTimeout(t *testing.T) {
 	}
 	t.Fatal("no settle op")
 }
+
+func TestExitDrainInsideTrailingHiddenBlock(t *testing.T) {
+	tests := []struct {
+		name       string
+		src        string
+		inside     bool
+		wantQuiet  time.Duration
+		wantSteps  int
+		wantTail   string
+		wantScene  string
+		wantScenes int
+	}{
+		{
+			name:      "named trailing hidden block",
+			src:       "hidden quit {\n  press q\n  wait \"# \" 1s\n  run exit\n}\n",
+			inside:    true,
+			wantQuiet: DefaultSettle,
+			wantSteps: 3,
+			wantTail:  "settle end exit",
+		},
+		{
+			name:      "empty trailing hidden block",
+			src:       "hidden {\n}\n",
+			inside:    true,
+			wantQuiet: DefaultSettle,
+			wantSteps: 0,
+			wantTail:  "settle end exit",
+		},
+		{
+			name:       "trailing hidden block after scene",
+			src:        "scene demo {\n  sleep 1s\n}\nhidden quit {\n  run exit\n}\n",
+			inside:     true,
+			wantQuiet:  DefaultSettle,
+			wantSteps:  2,
+			wantTail:   "settle end exit",
+			wantScene:  "demo",
+			wantScenes: 1,
+		},
+		{
+			name:      "preamble settle inherited by trailing hidden drain",
+			src:       "settle 500ms\nhidden quit {\n  run exit\n}\n",
+			inside:    true,
+			wantQuiet: 500 * time.Millisecond,
+			wantSteps: 1,
+			wantTail:  "settle end exit",
+		},
+		{
+			name:      "settle inside trailing hidden overrides preamble",
+			src:       "settle 500ms\nhidden quit {\n  settle 1s\n  run exit\n}\n",
+			inside:    true,
+			wantQuiet: time.Second,
+			wantSteps: 1,
+			wantTail:  "settle end exit",
+		},
+		{
+			name:      "settle off inside trailing hidden uses default settle",
+			src:       "settle 500ms\nhidden quit {\n  settle off\n  run exit\n}\n",
+			inside:    true,
+			wantQuiet: DefaultSettle,
+			wantSteps: 1,
+			wantTail:  "settle end exit",
+		},
+		{
+			name:      "preamble settle off uses default settle",
+			src:       "settle off\nhidden quit {\n  run exit\n}\n",
+			inside:    true,
+			wantQuiet: DefaultSettle,
+			wantSteps: 1,
+			wantTail:  "settle end exit",
+		},
+		{
+			name:      "settle inside trailing hidden overrides preamble settle off",
+			src:       "settle off\nhidden quit {\n  settle 300ms\n  run exit\n}\n",
+			inside:    true,
+			wantQuiet: 300 * time.Millisecond,
+			wantSteps: 1,
+			wantTail:  "settle end exit",
+		},
+		{
+			name:      "trailing top-level settle after hidden does not affect drain inside hidden",
+			src:       "settle 500ms\nhidden quit {\n  run exit\n}\nsettle 1s\n",
+			inside:    true,
+			wantQuiet: 500 * time.Millisecond,
+			wantSteps: 1,
+			wantTail:  "settle end exit",
+		},
+		{
+			name:       "trailing scene with nested hidden keeps drain outside",
+			src:        "scene demo {\n  hidden cleanup {\n    run exit\n  }\n}\n",
+			inside:     false,
+			wantQuiet:  DefaultSettle,
+			wantSteps:  1,
+			wantTail:   "end settle exit",
+			wantScene:  "demo",
+			wantScenes: 1,
+		},
+		{
+			name:      "trailing visible step keeps drain outside",
+			src:       "hidden setup {\n  run true\n}\ntype bye\n",
+			inside:    false,
+			wantQuiet: DefaultSettle,
+			wantSteps: 2,
+			wantTail:  "type settle exit",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := lowerSrc(t, tt.src)
+			n := len(p.Ops)
+			if got := kinds(p.Ops[n-3:]); got != tt.wantTail {
+				t.Fatalf("tail = %q, want %q (all: %s)", got, tt.wantTail, kinds(p.Ops))
+			}
+			if got := p.Steps(); got != tt.wantSteps {
+				t.Errorf("Steps() = %d, want %d", got, tt.wantSteps)
+			}
+			est := p.Estimate()
+			if len(est.Scenes) != tt.wantScenes {
+				t.Fatalf("scenes = %d, want %d", len(est.Scenes), tt.wantScenes)
+			}
+			if tt.wantScenes == 1 && tt.wantScene == "demo" && strings.Contains(tt.src, "sleep 1s") {
+				if est.Scenes[0].Min != time.Second || est.Scenes[0].Max != time.Second {
+					t.Errorf("scene estimate = %v..%v, want 1s..1s (drain must not enter scene)", est.Scenes[0].Min, est.Scenes[0].Max)
+				}
+			}
+			drainIdx := n - 2
+			if tt.inside {
+				drainIdx = n - 3
+			}
+			drain := p.Ops[drainIdx].(OpSettle)
+			if !drain.Drain || drain.Off || drain.Quiet != tt.wantQuiet || drain.Timeout != DrainTimeout {
+				t.Errorf("drain = %+v, want Drain=true Off=false Quiet=%v Timeout=%v", drain, tt.wantQuiet, DrainTimeout)
+			}
+			if drain.Hidden != tt.inside || drain.Scene != "" || drain.Pos != (script.Pos{}) {
+				t.Errorf("drain meta = %+v, want Hidden=%v Scene=\"\" Pos=zero", drain.OpMeta(), tt.inside)
+			}
+			exit := p.Ops[n-1].(OpExit)
+			if exit.Hidden || exit.Scene != "" || exit.Pos != (script.Pos{}) || exit.Grace != ExitGrace {
+				t.Errorf("exit = %+v, want plain exit with grace %v", exit, ExitGrace)
+			}
+		})
+	}
+}

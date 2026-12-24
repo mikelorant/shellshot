@@ -418,3 +418,107 @@ func TestExecutorStartsHidden(t *testing.T) {
 		})
 	}
 }
+
+// Late output emitted during the final drain after the last step of a trailing
+// hidden block must land before OpSpanEnd, with no output between OpSpanEnd
+// and OpExit's Quiet step.
+func TestTrailingHiddenDrainCapturesLateOutputInsideSpan(t *testing.T) {
+	plan := lowerSrc(t, "hidden quit {\n  run exit\n}\n")
+	ex, err := New(plan, Deps{Keys: fakeKeys{}, File: "t.script"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type rec struct {
+		at   time.Duration
+		kind string
+		text string
+	}
+	const (
+		exitOutputAt = 20 * time.Millisecond
+		latePromptAt = 221*time.Millisecond + 1300*time.Microsecond // 1.3ms after run exit settles (20ms + 200ms)
+	)
+	var (
+		events     []rec
+		now        time.Duration
+		screen     string
+		sentExit   bool
+		sentPrompt bool
+		spanID     uint64
+	)
+	emitOut := func(text string) {
+		screen += text
+		events = append(events, rec{at: now, kind: "out", text: text})
+	}
+	for range 1000 {
+		if !sentExit && now >= exitOutputAt {
+			sentExit = true
+			emitOut("logout\n")
+		}
+		if !sentPrompt && now >= latePromptAt {
+			sentPrompt = true
+			emitOut("# ")
+		}
+		step, err := ex.Poll(now, textScreen(screen))
+		if err != nil {
+			t.Fatalf("t=%v: %v", now, err)
+		}
+		if step.Span != nil {
+			if step.Span.Event.Op == 1 {
+				spanID = step.Span.Event.ID
+				events = append(events, rec{at: now, kind: "span-begin", text: step.Span.Event.Name})
+			} else {
+				events = append(events, rec{at: now, kind: "span-end", text: fmt.Sprintf("%d", step.Span.Event.ID)})
+			}
+		}
+		if step.Quiet {
+			events = append(events, rec{at: now, kind: "quiet"})
+		}
+		if step.Done {
+			break
+		}
+		next := step.Deadline
+		if !sentExit && exitOutputAt < next {
+			next = exitOutputAt
+		}
+		if !sentPrompt && latePromptAt < next {
+			next = latePromptAt
+		}
+		if next > now {
+			now = next
+		}
+	}
+
+	if spanID == 0 || !sentPrompt {
+		t.Fatalf("incomplete run: spanID=%d sentPrompt=%v events=%+v", spanID, sentPrompt, events)
+	}
+	beginIdx, endIdx, quietIdx, promptIdx := -1, -1, -1, -1
+	for i, e := range events {
+		switch e.kind {
+		case "span-begin":
+			beginIdx = i
+		case "span-end":
+			endIdx = i
+		case "quiet":
+			quietIdx = i
+		case "out":
+			if e.text == "# " {
+				promptIdx = i
+			}
+		}
+	}
+	if beginIdx < 0 || endIdx < 0 || quietIdx < 0 || promptIdx < 0 {
+		t.Fatalf("missing event indices begin=%d end=%d quiet=%d prompt=%d in %+v", beginIdx, endIdx, quietIdx, promptIdx, events)
+	}
+	if !(beginIdx < promptIdx && promptIdx < endIdx) {
+		t.Errorf("late output # not inside hidden span: begin=%d prompt=%d end=%d events=%+v", beginIdx, promptIdx, endIdx, events)
+	}
+	for i := endIdx + 1; i < quietIdx; i++ {
+		if events[i].kind == "out" {
+			t.Errorf("output leaked between span-end and quiet: %+v", events[i])
+		}
+	}
+	if want := latePromptAt + DefaultSettle; events[endIdx].at != want || events[quietIdx].at != want {
+		t.Errorf("span-end at %v, quiet at %v; want both at %v", events[endIdx].at, events[quietIdx].at, want)
+	}
+}
