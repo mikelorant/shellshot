@@ -155,6 +155,12 @@ func NewEditor(idx *Index, opts Options) *Editor {
 			e.playhead = vis
 		}
 	}
+	for i, s := range doc.Spans {
+		if e.playhead >= s.Start && e.playhead < s.End {
+			e.selectedSpan = i
+			break
+		}
+	}
 	return e
 }
 

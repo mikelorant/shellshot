@@ -1579,3 +1579,87 @@ func TestEditorShiftArrowSeeksSelectedSpanEdges(t *testing.T) {
 		}
 	})
 }
+
+func TestNewEditorInitialSelectedSpan(t *testing.T) {
+	t.Parallel()
+
+	t.Run("leading hidden span selects following scene", func(t *testing.T) {
+		path := writeTestRecording(t, "leading-hidden.shot",
+			head.Head{Cols: 40, Rows: 10},
+			bin.WriterOptions{CoalesceTicks: 0},
+			0o600,
+			func(w *bin.Writer) {
+				_ = w.Span(0, event.Span{Op: event.SpanBegin, ID: 1, Type: event.SpanHidden, Name: "intro"})
+				_ = w.WriteEvent(0, event.KindOut, []byte("boot\r\n"))
+				_ = w.Span(2*time.Second, event.Span{Op: event.SpanEnd, ID: 1})
+				_ = w.Span(2*time.Second, event.Span{Op: event.SpanBegin, ID: 2, Type: event.SpanScene, Name: "main"})
+				_ = w.WriteEvent(2*time.Second, event.KindOut, []byte("ready\r\n"))
+				_ = w.Span(5*time.Second, event.Span{Op: event.SpanEnd, ID: 2})
+				_ = w.WriteEvent(5*time.Second, event.KindExit, []byte{0})
+			},
+		)
+		ed, _ := newTestEditor(t, Options{SrcPath: path, FPS: 10})
+		if ed.Playhead() != 2*time.Second {
+			t.Fatalf("initial playhead = %v, want 2s", ed.Playhead())
+		}
+		if ed.SelectedSpan() != 1 {
+			t.Fatalf("initial selectedSpan = %d, want 1", ed.SelectedSpan())
+		}
+
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDown, Shift: true})
+		if ed.Playhead() != 5*time.Second {
+			t.Fatalf("after Shift+Down: playhead = %v, want 5s", ed.Playhead())
+		}
+		if ed.SelectedSpan() != 1 {
+			t.Fatalf("after Shift+Down: selectedSpan = %d, want 1", ed.SelectedSpan())
+		}
+	})
+
+	t.Run("no leading hidden span selects index 0", func(t *testing.T) {
+		ed, _ := newTestEditor(t, Options{FPS: 10})
+		if ed.Playhead() != 0 {
+			t.Fatalf("initial playhead = %v, want 0", ed.Playhead())
+		}
+		if ed.SelectedSpan() != 0 {
+			t.Fatalf("initial selectedSpan = %d, want 0", ed.SelectedSpan())
+		}
+	})
+
+	t.Run("unspanned gap before first span falls back to index 0", func(t *testing.T) {
+		path := writeTestRecording(t, "leading-gap.shot",
+			head.Head{Cols: 40, Rows: 10},
+			bin.WriterOptions{CoalesceTicks: 0},
+			0o600,
+			func(w *bin.Writer) {
+				_ = w.WriteEvent(0, event.KindOut, []byte("pre\r\n"))
+				_ = w.Span(2*time.Second, event.Span{Op: event.SpanBegin, ID: 1, Type: event.SpanScene, Name: "later"})
+				_ = w.WriteEvent(2*time.Second, event.KindOut, []byte("main\r\n"))
+				_ = w.Span(5*time.Second, event.Span{Op: event.SpanEnd, ID: 1})
+				_ = w.WriteEvent(5*time.Second, event.KindExit, []byte{0})
+			},
+		)
+		ed, _ := newTestEditor(t, Options{SrcPath: path, FPS: 10})
+		if ed.Playhead() != 0 {
+			t.Fatalf("initial playhead = %v, want 0", ed.Playhead())
+		}
+		if ed.SelectedSpan() != 0 {
+			t.Fatalf("initial selectedSpan = %d, want 0", ed.SelectedSpan())
+		}
+	})
+
+	t.Run("no spans selects -1", func(t *testing.T) {
+		path := writeTestRecording(t, "no-spans.shot",
+			head.Head{Cols: 40, Rows: 10},
+			bin.WriterOptions{CoalesceTicks: 0},
+			0o600,
+			func(w *bin.Writer) {
+				_ = w.WriteEvent(0, event.KindOut, []byte("plain\r\n"))
+				_ = w.WriteEvent(3*time.Second, event.KindExit, []byte{0})
+			},
+		)
+		ed, _ := newTestEditor(t, Options{SrcPath: path, FPS: 10})
+		if ed.SelectedSpan() != -1 {
+			t.Fatalf("initial selectedSpan = %d, want -1", ed.SelectedSpan())
+		}
+	})
+}
