@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,6 +32,9 @@ func TestRenderWorkerCoalescesRapidSubmitsAndCancelsStale(t *testing.T) {
 
 	started1 := make(chan struct{})
 	cancelled1 := make(chan struct{})
+	release1 := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(release1) }) }
 	var calls atomic.Int32
 
 	w := NewRenderWorker(func(ctx context.Context, snap snapshot.Snapshot) (*image.RGBA, error) {
@@ -39,6 +43,9 @@ func TestRenderWorkerCoalescesRapidSubmitsAndCancelsStale(t *testing.T) {
 			close(started1)
 			<-ctx.Done()
 			close(cancelled1)
+			// Keep seq1 in flight until the full burst submit finishes so the
+			// worker cannot wake up and execute an intermediate request early.
+			<-release1
 			return nil, ctx.Err()
 		}
 		if n < 2 {
@@ -47,6 +54,7 @@ func TestRenderWorkerCoalescesRapidSubmitsAndCancelsStale(t *testing.T) {
 		return image.NewRGBA(image.Rect(0, 0, len(snap.Text()), 1)), nil
 	})
 	defer w.Close()
+	defer release()
 
 	// Start seq1 and wait until it is actively in flight.
 	w.Submit(RenderRequest{Seq: 1, At: 1 * time.Second, Snap: testSnap("seq1")})
@@ -71,6 +79,7 @@ func TestRenderWorkerCoalescesRapidSubmitsAndCancelsStale(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("seq1 context was not cancelled")
 	}
+	release()
 
 	res := waitResult(t, w.Results())
 	if res.Err != nil {
