@@ -1,6 +1,7 @@
 package edit
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,19 +60,28 @@ func TestRenderChromeStandard120x36(t *testing.T) {
 		"demo.shot",
 		"120×36",
 		"80×24 src",
-		"[Save ^S]",
+		"Save ^S",
 		"Preview (Kitty",
+		"● KITTY GFX",
 		"Spans (4)",
 		"setup",
 		"table",
 		"redact",
 		"summary",
-		"[⏸ Pause]",
-		"[1x]",
-		"[↻ Loop]",
+		"⏸ Pause",
+		"1×",
+		"↻ Loop ON",
+		"Show Hidden: OFF",
 		"[h] Hide sel",
 		"[u] Unhide",
 		"Timeline (zoom 1.0x",
+		"SCENE",
+		"HIDDEN",
+		"● ACTIVE",
+		"h Hide",
+		"u Unhide",
+		"x Split",
+		"kept:",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("standard render missing %q", want)
@@ -127,7 +137,7 @@ func TestRenderChromeCompact80x24(t *testing.T) {
 		"demo.shot",
 		"TEXT PREVIEW",
 		"[L] list (4)",
-		"[Save ^S]",
+		"Save ^S",
 		"table",
 	} {
 		if !strings.Contains(plain, want) {
@@ -238,6 +248,284 @@ func TestRenderChromeHandlesNilDocAndZeroDuration(t *testing.T) {
 	if !strings.Contains(ansi.Strip(out), "empty.shot") {
 		t.Fatal("expected filename in empty-doc render")
 	}
+}
+
+func TestRenderChromeTruecolorAndRoundedBorders(t *testing.T) {
+	doc := sampleDoc()
+	layout := ComputeLayout(120, 36, false)
+
+	cases := []struct {
+		mode     string
+		wantPill string
+	}{
+		{"Kitty", "● KITTY GFX"},
+		{"halfblock", "● HALFBLOCK"},
+		{"TEXT", "● TEXT PREVIEW"},
+	}
+
+	for _, tc := range cases {
+		st := sampleState(doc)
+		st.GraphicsMode = tc.mode
+		st.HelpOpen = false
+		out, _ := RenderChrome(layout, st)
+
+		// Verify 24-bit truecolor sequences for key Catppuccin surfaces/accents.
+		for _, code := range []string{
+			"\x1b[48;2;15;17;23m",    // #0f1117 canvas
+			"\x1b[48;2;22;25;34m",    // #161922 bar
+			"\x1b[48;2;19;22;32m",    // #131620 panel
+			"\x1b[48;2;137;180;250m", // #89b4fa primary button
+			"\x1b[38;2;137;180;250m", // #89b4fa blue
+			"\x1b[38;2;166;227;161m", // #a6e3a1 green
+			"\x1b[38;2;243;139;168m", // #f38ba8 red/pink
+			"\x1b[38;2;249;226;175m", // #f9e2af yellow
+		} {
+			if !strings.Contains(out, code) {
+				t.Errorf("mode %q missing truecolor sequence %q", tc.mode, code)
+			}
+		}
+
+		plain := ansi.Strip(out)
+		if !strings.Contains(plain, tc.wantPill) {
+			t.Errorf("mode %q missing protocol pill %q", tc.mode, tc.wantPill)
+		}
+
+		grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+		for _, box := range []struct {
+			name string
+			r    Rect
+		}{
+			{"PreviewOuter", layout.PreviewOuter},
+			{"SpansPanel", layout.SpansPanel},
+			{"Timeline", layout.Timeline},
+		} {
+			assertRoundedBox(t, grid, box.name, box.r)
+		}
+
+		// Help modal must also use rounded corners when open.
+		st.HelpOpen = true
+		helpOut, _ := RenderChrome(layout, st)
+		helpGrid := renderVirtualGrid(helpOut, layout.Cols, layout.Rows, ' ')
+		w := min(layout.Cols-2, 68)
+		h := min(layout.Rows-2, 10)
+		helpRect := Rect{X: (layout.Cols - w) / 2, Y: (layout.Rows - h) / 2, W: w, H: h}
+		assertRoundedBox(t, helpGrid, "HelpModal", helpRect)
+	}
+}
+
+func TestRenderChromeActivityGraph(t *testing.T) {
+	doc := sampleDoc()
+	layout := ComputeLayout(120, 36, false)
+
+	// Exact-width activity waveform covering [0, 1].
+	act := make([]float64, layout.Track.W)
+	for i := range act {
+		act[i] = float64(i) / float64(max(1, len(act)-1))
+	}
+	st := sampleState(doc)
+	st.Activity = act
+	out, _ := RenderChrome(layout, st)
+	grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+
+	foundBlocks := false
+	for y := layout.Track.Y; y < layout.Track.Y+layout.Track.H; y++ {
+		for x := layout.Track.X; x < layout.Track.X+layout.Track.W; x++ {
+			r := grid[y][x]
+			if r >= '▁' && r <= '█' {
+				foundBlocks = true
+				break
+			}
+		}
+	}
+	if !foundBlocks {
+		t.Fatal("expected eighth-block activity glyphs in Track when Activity is populated")
+	}
+
+	// Resampling, NaN, Inf, and out-of-range values must not panic.
+	st.Activity = []float64{-0.5, math.NaN(), math.Inf(1), 0.25, 0.75, 1.8}
+	outResampled, hits := RenderChrome(layout, st)
+	assertSyncWrapped(t, outResampled)
+	assertHitsInBounds(t, hits, layout.Cols, layout.Rows)
+
+	// Nil Activity must still render cleanly in both standard and compact modes.
+	st.Activity = nil
+	outNil, _ := RenderChrome(layout, st)
+	assertSyncWrapped(t, outNil)
+
+	compact := ComputeLayout(80, 24, false)
+	stCompact := sampleState(doc)
+	stCompact.Activity = []float64{0.1, 0.4, 0.9, 0.6, 0.2, 0.8}
+	outCompact, compactHits := RenderChrome(compact, stCompact)
+	assertSyncWrapped(t, outCompact)
+	assertHitsInBounds(t, compactHits, compact.Cols, compact.Rows)
+}
+
+func TestRenderChromeClearsStaleTrackInterior(t *testing.T) {
+	doc := sampleDoc()
+	for _, tc := range []struct {
+		name   string
+		cols   int
+		rows   int
+		drawer bool
+	}{
+		{"standard 120x36", 120, 36, false},
+		{"compact 80x24", 80, 24, false},
+		{"compact 80x24 drawer", 80, 24, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := ComputeLayout(tc.cols, tc.rows, tc.drawer)
+			st := sampleState(doc)
+			st.Activity = nil
+			out, _ := RenderChrome(layout, st)
+
+			// Seed every screen cell with stale '│' before applying frame output.
+			grid := renderVirtualGrid(out, layout.Cols, layout.Rows, '│')
+
+			checkNoStale := func(name string, r Rect, skipOverlay bool) {
+				if r.Empty() {
+					return
+				}
+				for y := r.Y; y < r.Y+r.H; y++ {
+					for x := r.X; x < r.X+r.W; x++ {
+						if skipOverlay && layout.DrawerOpen && layout.SpansPanel.Contains(x, y) {
+							continue
+						}
+						if grid[y][x] == '│' {
+							t.Errorf("stale '│' left inside %s at (%d,%d)", name, x, y)
+						}
+					}
+				}
+			}
+
+			checkNoStale("Header", layout.Header, false)
+			checkNoStale("Transport", layout.Transport, true)
+			checkNoStale("Ruler", layout.Ruler, true)
+			checkNoStale("Track", layout.Track, true)
+			checkNoStale("SceneLane", layout.SceneLane, true)
+			checkNoStale("ActionStrip", layout.ActionStrip, true)
+			checkNoStale("SpanStrip", layout.SpanStrip, false)
+			checkNoStale("Footer", layout.Footer, false)
+			checkNoStale("Status", layout.Status, false)
+
+			// SpansPanel interior must also be cleared (excluding col innerX where nested connector lives).
+			if !layout.SpansPanel.Empty() && layout.SpansPanel.W > 3 && layout.SpansPanel.H > 2 {
+				inner := Rect{
+					X: layout.SpansPanel.X + 2,
+					Y: layout.SpansPanel.Y + 1,
+					W: layout.SpansPanel.W - 3,
+					H: layout.SpansPanel.H - 2,
+				}
+				checkNoStale("SpansPanel interior", inner, false)
+			}
+
+			// PreviewInner must remain untouched when drawer is closed.
+			if !tc.drawer {
+				for y := layout.PreviewInner.Y; y < layout.PreviewInner.Y+layout.PreviewInner.H; y++ {
+					for x := layout.PreviewInner.X; x < layout.PreviewInner.X+layout.PreviewInner.W; x++ {
+						if grid[y][x] != '│' {
+							t.Fatalf("PreviewInner unexpectedly modified at (%d,%d): got %q", x, y, grid[y][x])
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRenderChromeShowHiddenAndDirtySave(t *testing.T) {
+	doc := sampleDoc()
+	doc.Rev++ // mark dirty
+	st := sampleState(doc)
+	st.ShowHidden = true
+	st.Speed = 2
+	st.Loop = false
+	layout := ComputeLayout(120, 36, false)
+
+	out, _ := RenderChrome(layout, st)
+	plain := ansi.Strip(out)
+	for _, want := range []string{
+		"● UNSAVED",
+		"Show Hidden: ON",
+		"↻ Loop OFF",
+		"2×",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("missing %q in dirty/show-hidden render", want)
+		}
+	}
+	if !strings.Contains(out, "\x1b[48;2;166;227;161m") {
+		t.Error("expected green highlight background on Save ^S pill when dirty")
+	}
+}
+
+func assertRoundedBox(t *testing.T, grid [][]rune, name string, r Rect) {
+	t.Helper()
+	if r.W < 2 || r.H < 2 {
+		return
+	}
+	if got := grid[r.Y][r.X]; got != '╭' {
+		t.Errorf("%s top-left = %q, want '╭'", name, got)
+	}
+	if got := grid[r.Y][r.X+r.W-1]; got != '╮' {
+		t.Errorf("%s top-right = %q, want '╮'", name, got)
+	}
+	if got := grid[r.Y+r.H-1][r.X]; got != '╰' {
+		t.Errorf("%s bottom-left = %q, want '╰'", name, got)
+	}
+	if got := grid[r.Y+r.H-1][r.X+r.W-1]; got != '╯' {
+		t.Errorf("%s bottom-right = %q, want '╯'", name, got)
+	}
+}
+
+// renderVirtualGrid applies ANSI cursor moves and printable runes onto a
+// cols×rows cell grid initialized with seed.
+func renderVirtualGrid(out string, cols, rows int, seed rune) [][]rune {
+	grid := make([][]rune, rows)
+	for y := range grid {
+		grid[y] = make([]rune, cols)
+		for x := range grid[y] {
+			grid[y][x] = seed
+		}
+	}
+	r, c := 0, 0
+	i := 0
+	for i < len(out) {
+		if out[i] == 0x1b && i+1 < len(out) && out[i+1] == '[' {
+			j := i + 2
+			for j < len(out) && (out[j] < 0x40 || out[j] > 0x7e) {
+				j++
+			}
+			if j < len(out) {
+				cmd := out[j]
+				params := out[i+2 : j]
+				if cmd == 'H' {
+					parts := strings.Split(params, ";")
+					if len(parts) == 2 {
+						rr, err1 := strconv.Atoi(parts[0])
+						cc, err2 := strconv.Atoi(parts[1])
+						if err1 == nil && err2 == nil {
+							r, c = rr-1, cc-1
+						}
+					}
+				}
+				i = j + 1
+				continue
+			}
+		}
+		rn := []rune(out[i:])
+		ch := rn[0]
+		size := len(string(ch))
+		w := ansi.StringWidth(string(ch))
+		if r >= 0 && r < rows && c >= 0 && c < cols {
+			grid[r][c] = ch
+			if w == 2 && c+1 < cols {
+				grid[r][c+1] = 0
+			}
+		}
+		c += w
+		i += size
+	}
+	return grid
 }
 
 func assertSyncWrapped(t *testing.T, s string) {
