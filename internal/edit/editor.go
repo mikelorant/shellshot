@@ -584,9 +584,17 @@ func (e *Editor) HandleKey(ev InputEvent) {
 			e.setPlayhead(e.doc.Trim.EffectiveOut(e.doc.Duration), false)
 		}
 	case KeyUp:
-		e.moveSelectedSpan(-1)
+		if ev.Shift {
+			e.seekSelectedSpanEdge(false)
+		} else {
+			e.moveSelectedSpan(-1)
+		}
 	case KeyDown:
-		e.moveSelectedSpan(1)
+		if ev.Shift {
+			e.seekSelectedSpanEdge(true)
+		} else {
+			e.moveSelectedSpan(1)
+		}
 	case KeyDelete:
 		e.deleteSelectedScene()
 	case KeyRune:
@@ -1033,6 +1041,19 @@ func (e *Editor) moveSelectedSpan(dir int) {
 	}
 	e.playing = false
 	e.setPlayhead(e.doc.Spans[e.selectedSpan].Start, false)
+}
+
+func (e *Editor) seekSelectedSpanEdge(end bool) {
+	if e.selectedSpan < 0 || e.selectedSpan >= len(e.doc.Spans) {
+		return
+	}
+	e.playing = false
+	s := e.doc.Spans[e.selectedSpan]
+	target := s.Start
+	if end {
+		target = s.End
+	}
+	e.setPlayhead(target, false)
 }
 
 func (e *Editor) togglePlay() {

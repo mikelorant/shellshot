@@ -1716,7 +1716,7 @@ func TestRenderHelpModalGroupedAndResponsive(t *testing.T) {
 			},
 			keyTokens: []string{
 				" Space ", " , / . ", " ← / → ", " Shift+←/→ ",
-				" Home / End ", " Shift+Home/End ", " p / n ",
+				" Home / End ", " Shift+Home/End ", " Shift+↑/↓ ", " p / n ",
 				" m ", " Shift+Click ", " [ / ] ", " { / } ",
 				" h ", " u ", " x ", " a ", " r ", " d / Del ",
 				" + / - ", " 0 ", " < / > (H/J) ", " s ", " o ", " v ",
@@ -1735,7 +1735,7 @@ func TestRenderHelpModalGroupedAndResponsive(t *testing.T) {
 				"Playback", "Selection & Trim", "Spans & Editing",
 				"Timeline & View", "Navigation & Files", "Mouse",
 			},
-			keyTokens: []string{" Space ", " m ", " a ", " d / Del ", " Drag ▐ / ▌ "},
+			keyTokens: []string{" Space ", " Shift+↑/↓ ", " m ", " a ", " d / Del ", " Drag ▐ / ▌ "},
 			wantHint:  true,
 		},
 		{
@@ -1747,7 +1747,7 @@ func TestRenderHelpModalGroupedAndResponsive(t *testing.T) {
 				"Playback", "Selection & Trim", "Spans & Editing",
 				"Timeline & View", "Navigation & Files", "Mouse",
 			},
-			keyTokens: []string{" Space ", " m ", " a ", " d / Del ", " ^S ", " ? "},
+			keyTokens: []string{" Space ", " Shift+↑/↓ ", " m ", " a ", " d / Del ", " ^S ", " ? "},
 			wantHint:  true,
 		},
 		{
@@ -1756,7 +1756,7 @@ func TestRenderHelpModalGroupedAndResponsive(t *testing.T) {
 			rows:      18,
 			twoCol:    false,
 			sections:  []string{"Playback", "Select", "Edit", "View", "Nav", "Mouse"},
-			keyTokens: []string{" Space ", " m ", " h ", " a "},
+			keyTokens: []string{" Space ", " Shift+↑/↓ ", " m ", " h ", " a "},
 			wantHint:  true,
 		},
 	}

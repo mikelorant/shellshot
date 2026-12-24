@@ -1474,3 +1474,108 @@ func TestEditorPlaybackAllHiddenStopsSafely(t *testing.T) {
 		}
 	}
 }
+
+func TestEditorShiftArrowSeeksSelectedSpanEdges(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Shift+Down and Shift+Up seek exact End and Start without changing selection", func(t *testing.T) {
+		ed, _ := newTestEditor(t, Options{FPS: 10})
+		if ed.SelectedSpan() != 0 {
+			t.Fatalf("initial selectedSpan = %d, want 0", ed.SelectedSpan())
+		}
+		s := ed.Doc().Spans[0]
+		if s.Start != 0 || s.End != 4*time.Second {
+			t.Fatalf("fixture span[0] = [%v, %v], want [0s, 4s]", s.Start, s.End)
+		}
+
+		// Shift+Down stops playback and jumps to exact span End without changing selectedSpan.
+		ed.playing = true
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDown, Shift: true})
+		if ed.Playing() {
+			t.Fatal("expected Shift+Down to stop playback")
+		}
+		if ed.Playhead() != s.End {
+			t.Fatalf("after Shift+Down: playhead = %v, want %v", ed.Playhead(), s.End)
+		}
+		if ed.SelectedSpan() != 0 {
+			t.Fatalf("after Shift+Down: selectedSpan = %d, want 0", ed.SelectedSpan())
+		}
+
+		// Scrub away, then Shift+Up stops playback and jumps back to exact span Start.
+		ed.setPlayhead(2*time.Second+500*time.Millisecond, false)
+		ed.playing = true
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyUp, Shift: true})
+		if ed.Playing() {
+			t.Fatal("expected Shift+Up to stop playback")
+		}
+		if ed.Playhead() != s.Start {
+			t.Fatalf("after Shift+Up: playhead = %v, want %v", ed.Playhead(), s.Start)
+		}
+		if ed.SelectedSpan() != 0 {
+			t.Fatalf("after Shift+Up: selectedSpan = %d, want 0", ed.SelectedSpan())
+		}
+	})
+
+	t.Run("mark after Shift+Down lands at exact span End", func(t *testing.T) {
+		ed, _ := newTestEditor(t, Options{FPS: 10})
+		s := ed.Doc().Spans[0]
+
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDown, Shift: true})
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'm'})
+		if !ed.markActive || !ed.sel.HasSel {
+			t.Fatalf("expected active mark selection after 'm', got markActive=%v sel=%+v", ed.markActive, ed.sel)
+		}
+		if ed.sel.SelStart != s.End || ed.sel.SelEnd != s.End {
+			t.Fatalf("mark selection = [%v, %v], want [%v, %v]", ed.sel.SelStart, ed.sel.SelEnd, s.End, s.End)
+		}
+	})
+
+	t.Run("no-op when no span is selected or spans are empty", func(t *testing.T) {
+		ed, _ := newTestEditor(t, Options{FPS: 10})
+		ed.selectedSpan = -1
+		ed.setPlayhead(1500*time.Millisecond, false)
+		ed.playing = true
+
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDown, Shift: true})
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyUp, Shift: true})
+		if !ed.Playing() {
+			t.Fatal("expected no-op with selectedSpan=-1 not to stop playback")
+		}
+		if ed.Playhead() != 1500*time.Millisecond {
+			t.Fatalf("playhead with selectedSpan=-1 = %v, want 1.5s", ed.Playhead())
+		}
+		if ed.SelectedSpan() != -1 {
+			t.Fatalf("selectedSpan = %d, want -1", ed.SelectedSpan())
+		}
+
+		ed.Doc().Spans = nil
+		ed.selectedSpan = 0
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDown, Shift: true})
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyUp, Shift: true})
+		if !ed.Playing() {
+			t.Fatal("expected no-op with empty spans not to stop playback")
+		}
+		if ed.Playhead() != 1500*time.Millisecond {
+			t.Fatalf("playhead with empty spans = %v, want 1.5s", ed.Playhead())
+		}
+	})
+
+	t.Run("plain Up and Down still move selected span", func(t *testing.T) {
+		ed, _ := newTestEditor(t, Options{FPS: 10})
+		if ed.SelectedSpan() != 0 {
+			t.Fatalf("initial selectedSpan = %d, want 0", ed.SelectedSpan())
+		}
+		s1 := ed.Doc().Spans[1]
+
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDown})
+		if ed.SelectedSpan() != 1 || ed.Playhead() != s1.Start {
+			t.Fatalf("after plain Down: selectedSpan=%d playhead=%v, want 1/%v", ed.SelectedSpan(), ed.Playhead(), s1.Start)
+		}
+
+		s0 := ed.Doc().Spans[0]
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyUp})
+		if ed.SelectedSpan() != 0 || ed.Playhead() != s0.Start {
+			t.Fatalf("after plain Up: selectedSpan=%d playhead=%v, want 0/%v", ed.SelectedSpan(), ed.Playhead(), s0.Start)
+		}
+	})
+}

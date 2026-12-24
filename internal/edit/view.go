@@ -1836,6 +1836,7 @@ func renderHelpModal(b *strings.Builder, layout Layout) {
 				{"Shift+←/→", "scrub 1s"},
 				{"Home / End", "trim in/out"},
 				{"Shift+Home/End", "start/end"},
+				{"Shift+↑/↓", "span start/end"},
 				{"p / n", "jump boundary"},
 			},
 		},
@@ -1927,7 +1928,7 @@ func renderHelpModal(b *strings.Builder, layout Layout) {
 	}
 
 	// Build left/right columns for spacious two-column standard view.
-	// Left: Playback (8) + gap + Timeline & View (7) + gap + Selection & Trim (5) = 22 rows.
+	// Left: Playback (9) + gap + Timeline & View (7) + gap + Selection & Trim (5) = 23 rows.
 	// Right: Spans & Editing (7) + gap + Navigation & Files (8) + gap + Mouse (6) = 23 rows.
 	type colRow struct {
 		isTitle bool
@@ -2095,7 +2096,7 @@ func renderHelpModal(b *strings.Builder, layout Layout) {
 		}{
 			{"Playback", [][]helpEntry{
 				{{"Space", "play"}, {",/.", "step"}, {"←/→", "scrub"}},
-				{{"Home/End", "trim"}, {"p/n", "jump"}},
+				{{"Home/End", "trim"}, {"p/n", "jump"}, {"Shift+↑/↓", "span"}},
 			}},
 			{"Select", [][]helpEntry{
 				{{"m", "mark"}, {"[/]", "trim"}, {"{/}", "clear"}},
