@@ -716,11 +716,11 @@ func TestLowerHiddenKeepsSettleAndTimeout(t *testing.T) {
 
 func TestExitDrainInsideTrailingHiddenBlock(t *testing.T) {
 	tests := []struct {
-		name       string
-		src        string
-		inside     bool
-		wantQuiet  time.Duration
-		wantSteps  int
+		name         string
+		src          string
+		inside       bool
+		wantQuiet    time.Duration
+		wantSteps    int
 		wantTail     string
 		wantScene    string
 		wantScenes   int
@@ -743,11 +743,11 @@ func TestExitDrainInsideTrailingHiddenBlock(t *testing.T) {
 			wantTail:  "settle end exit",
 		},
 		{
-			name:       "trailing hidden block after scene",
-			src:        "scene demo {\n  sleep 1s\n}\nhidden quit {\n  run exit\n}\n",
-			inside:     true,
-			wantQuiet:  DefaultSettle,
-			wantSteps:  2,
+			name:         "trailing hidden block after scene",
+			src:          "scene demo {\n  sleep 1s\n}\nhidden quit {\n  run exit\n}\n",
+			inside:       true,
+			wantQuiet:    DefaultSettle,
+			wantSteps:    2,
 			wantTail:     "settle end exit",
 			wantScene:    "demo",
 			wantScenes:   1,
