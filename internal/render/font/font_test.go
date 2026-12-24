@@ -100,10 +100,9 @@ func TestParseCellAdjust(t *testing.T) {
 }
 
 // ghosttyCell transcribes Metrics.calc and the cell_width/cell_height
-// modifiers of Ghostty (third_party/ghostty/src/font/Metrics.zig, pinned
-// commit) from raw font numbers in pixels, with its own bottom-up baseline,
-// so the arithmetic is independent of Set.Metrics. Returns cell width,
-// height, baseline distance from the top.
+// modifiers of Ghostty (src/font/Metrics.zig) from raw font numbers in
+// pixels, with its own bottom-up baseline, so the arithmetic is independent
+// of Set.Metrics. Returns cell width, height, baseline distance from the top.
 func ghosttyCell(advance, ascent, descent, gap float64, wPct, hPct *float64, wPx, hPx int) (w, h, baselineFromTop int) {
 	faceHeight := ascent + descent + gap
 	cellW, cellH := math.Round(advance), math.Round(faceHeight)

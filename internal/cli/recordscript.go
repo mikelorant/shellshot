@@ -19,7 +19,7 @@ import (
 	"github.com/mikelorant/shellshot/internal/script"
 	"github.com/mikelorant/shellshot/internal/script/run"
 	"github.com/mikelorant/shellshot/internal/session"
-	"github.com/mikelorant/shellshot/internal/vt/ghostty"
+	"github.com/mikelorant/shellshot/internal/vt/cvt"
 )
 
 // scriptOptions are the flags of "record" that belong to --script.
@@ -316,7 +316,7 @@ func runScript(cmd *cobra.Command, so scriptOptions, ro recordOptions, wopts bin
 	// recorder: they are not typed input. Run closes the process before it
 	// returns, which lets replies.Close finish.
 	replies := live.NewReplies(tracked)
-	status, runErr := session.Run(ctx, p, holder.factory(ghostty.NewAnswering(replies.Send)), cfg, session.SinkFunc(discardFrame))
+	status, runErr := session.Run(ctx, p, holder.factory(cvt.NewAnswering(replies.Send)), cfg, session.SinkFunc(discardFrame))
 	replies.Close()
 	stopProgress()
 	closedByUs := tracked.killed.Load()

@@ -1,6 +1,6 @@
 // Package vt defines the headless virtual terminal abstraction. Concrete
-// engines live in sub-packages (see vt/ghostty) so the rest of the program
-// never imports cgo and can be tested with fakes.
+// engines live in sub-packages (see vt/cvt) so the rest of the program
+// never imports an engine and can be tested with fakes.
 package vt
 
 import "github.com/mikelorant/shellshot/internal/snapshot"

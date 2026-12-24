@@ -16,7 +16,7 @@ import (
 	"github.com/mikelorant/shellshot/internal/recording/frames"
 	"github.com/mikelorant/shellshot/internal/recording/spans"
 	"github.com/mikelorant/shellshot/internal/session"
-	"github.com/mikelorant/shellshot/internal/vt/ghostty"
+	"github.com/mikelorant/shellshot/internal/vt/cvt"
 )
 
 // errNotRecording is what a file that does not start with the recording magic
@@ -127,7 +127,7 @@ func scanSpans(path string) ([]spans.Span, error) {
 }
 
 // openFrames opens the recording at path and returns a frame iterator over
-// it, sampled at fps and rendered with libghostty, together with the source
+// it, sampled at fps and rendered with cvt, together with the source
 // (for the incomplete-recording note) and a function that closes everything.
 // boundaries are recording times at which the iterator forces a frame (see
 // frames.Options.Boundaries); nil forces none.
@@ -142,7 +142,7 @@ func openFrames(path string, fps int, boundaries []time.Duration) (*frames.Itera
 		return nil, nil, nil, openError(path, err)
 	}
 	src := &prefixSource{r: r}
-	it, err := frames.New(src, frames.Options{FPS: fps, Factory: ghostty.New, Boundaries: boundaries})
+	it, err := frames.New(src, frames.Options{FPS: fps, Factory: cvt.New, Boundaries: boundaries})
 	if err != nil {
 		f.Close()
 		return nil, nil, nil, fmt.Errorf("%s: %w", path, err)

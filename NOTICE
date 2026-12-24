@@ -40,22 +40,39 @@ Noto Color Emoji v2.057 - SIL Open Font License 1.1
   Licence text: internal/render/emoji/assets/noto-emoji/NotoColorEmoji-OFL.txt
   Source and checksums: internal/render/emoji/assets/noto-emoji/NOTICE.txt
 
-libghostty
-----------
+cvt
+---
 
-libghostty-vt, built from the Ghostty source (third_party/ghostty) and linked statically
-Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors - MIT
-Licence text: third_party/ghostty/LICENSE
+charm.land/cvt, the terminal engine, linked into the binary
+Copyright 2026 Charmbracelet, Inc. - Apache-2.0
+Licence text: LICENSE and NOTICE in the module's source distribution
+
+The modules below come with it. Each is linked into the binary, and its licence text is in its
+source distribution.
+
+  github.com/charmbracelet/ultraviolet    Copyright (c) 2025 Charmbracelet, Inc                      MIT
+  github.com/charmbracelet/x/ansi         Copyright (c) 2023 Charmbracelet, Inc.                     MIT
+  github.com/charmbracelet/x/exp/ordered  Copyright (c) 2023 Charmbracelet, Inc.                     MIT
+  github.com/charmbracelet/x/term         Copyright (c) 2023 Charmbracelet, Inc.                     MIT
+  github.com/charmbracelet/x/termios      Copyright (c) 2023 Charmbracelet, Inc.                     MIT
+  github.com/charmbracelet/x/windows      Copyright (c) 2023 Charmbracelet, Inc.                     MIT
+  github.com/charmbracelet/colorprofile   Copyright (c) 2020-2024 Charmbracelet, Inc                 MIT
+  github.com/clipperhouse/displaywidth    Copyright (c) 2025 Matt Sherman                            MIT
+  github.com/clipperhouse/uax29/v2        Copyright (c) 2020 Matt Sherman                            MIT
+  github.com/lucasb-eyer/go-colorful      Copyright (c) 2013 Lucas Beyer                             MIT
+  github.com/mattn/go-runewidth           Copyright (c) 2016 Yasuhiro Matsumoto                      MIT
+  github.com/muesli/cancelreader          Copyright (c) 2022 Erik Geiser and Christian Muehlhaeuser  MIT
+  github.com/rivo/uniseg                  Copyright (c) 2019 Oliver Kuederle                         MIT
+  github.com/xo/terminfo                  Copyright (c) 2016 Anmol Sethi                             MIT
 
 Go modules
 ----------
 
 Linked into the binary; each module's licence text is in its source distribution.
 
-  go.mitchellh.com/libghostty (Go binding for libghostty)   MIT
   github.com/creack/pty                                      MIT
   github.com/HugoSmits86/nativewebp (lossless WebP encoder)  MIT
   github.com/klauspost/compress (zstd)                       BSD-3-Clause; its LICENSE also holds Apache-2.0 and MIT parts
   github.com/spf13/cobra                                     Apache-2.0
   github.com/spf13/pflag                                     BSD-3-Clause
-  golang.org/x/image, golang.org/x/sys, golang.org/x/term, golang.org/x/text   BSD-3-Clause
+  golang.org/x/image, golang.org/x/sync, golang.org/x/sys, golang.org/x/term, golang.org/x/text   BSD-3-Clause

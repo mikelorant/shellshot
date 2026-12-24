@@ -1,6 +1,6 @@
 #!/bin/sh
 # Renders every contrib/examples demo for real and checks what comes out. Needs bin/shellshot
-# (make build), libghostty and uv; takes a few minutes. Run through `make check-examples`.
+# (make build) and uv; takes a few minutes. Run through `make check-examples`.
 #
 #   scripts/check-examples-render.sh [demo ...]     (default: every demo)
 #

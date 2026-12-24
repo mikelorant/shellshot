@@ -59,7 +59,7 @@ terminal. That is heavy to install and to run. The result can also be unreliable
 drawing often does not match what a real terminal shows. Many of these tools also tie recording and
 image-making together, so a small change to the image means a new recording.
 
-Shellshot takes a different route. It uses libghostty, the engine of the Ghostty terminal, so the
+Shellshot takes a different route. It uses cvt, a terminal emulator library for Go from Charm, so the
 screen is accurate. It also splits recording from encoding. Record once to a small `.shot` file,
 then export it as many times, and in as many formats, as you like. You never run the session again.
 Shellshot is one self-contained program. It needs no browser and no ffmpeg, so there are few outside
@@ -463,8 +463,8 @@ At the end of every script, shellshot exits the shell for you, without recording
 
 | Component | Used for | Licence |
 |---|---|---|
-| libghostty-vt | The terminal engine. Built from the Ghostty source in `third_party/ghostty` and linked statically. | MIT |
-| [go.mitchellh.com/libghostty](https://pkg.go.dev/go.mitchellh.com/libghostty) | The Go binding for libghostty. | MIT |
+| [charm.land/cvt](https://pkg.go.dev/charm.land/cvt) | The terminal engine. Pure Go, no cgo. | Apache-2.0 |
+| [charmbracelet/ultraviolet](https://github.com/charmbracelet/ultraviolet), [charmbracelet/x/ansi](https://github.com/charmbracelet/x) | Read the screen cells from cvt and handle escape sequences. | MIT |
 | JetBrains Mono | The text font. | SIL OFL 1.1 |
 | Symbols Nerd Font Mono | Icon and symbol glyphs. | MIT |
 | Noto Sans Mono CJK SC (subset) | Chinese, Japanese and Korean characters. | SIL OFL 1.1 |

@@ -10,12 +10,12 @@ import (
 	"github.com/mikelorant/shellshot/internal/recording/bin/head"
 	"github.com/mikelorant/shellshot/internal/recording/frames"
 	"github.com/mikelorant/shellshot/internal/snapshot"
-	"github.com/mikelorant/shellshot/internal/vt/ghostty"
+	"github.com/mikelorant/shellshot/internal/vt/cvt"
 )
 
-// TestReplayThroughGhostty writes a real binary recording, replays it through
-// libghostty and checks the styled text and the mid-stream resize.
-func TestReplayThroughGhostty(t *testing.T) {
+// TestReplayThroughCvt writes a real binary recording, replays it through
+// cvt and checks the styled text and the mid-stream resize.
+func TestReplayThroughCvt(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
 	now := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -40,7 +40,7 @@ func TestReplayThroughGhostty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	it, err := frames.New(r, frames.Options{FPS: 10, Factory: ghostty.New})
+	it, err := frames.New(r, frames.Options{FPS: 10, Factory: cvt.New})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,10 +82,10 @@ func TestReplayThroughGhostty(t *testing.T) {
 	}
 }
 
-// TestBoundariesInIdleGapThroughGhostty records output, a 10s idle gap and more
+// TestBoundariesInIdleGapThroughCvt records output, a 10s idle gap and more
 // output, and checks that boundaries inside the gap yield forced frames that
 // show the unchanged screen at exactly the boundary times.
-func TestBoundariesInIdleGapThroughGhostty(t *testing.T) {
+func TestBoundariesInIdleGapThroughCvt(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
 	now := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -110,7 +110,7 @@ func TestBoundariesInIdleGapThroughGhostty(t *testing.T) {
 	// Unsorted, with a duplicate, and one boundary after the end.
 	it, err := frames.New(r, frames.Options{
 		FPS:        10,
-		Factory:    ghostty.New,
+		Factory:    cvt.New,
 		Boundaries: []time.Duration{7500 * time.Millisecond, 2 * time.Second, 5 * time.Second, 2 * time.Second, 12 * time.Second},
 	})
 	if err != nil {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,13 @@ import (
 
 func envFrom(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
+}
+
+func TestEngineVersion(t *testing.T) {
+	t.Parallel()
+	if v := engineVersion(); !strings.HasPrefix(v, "v") {
+		t.Errorf("engineVersion() = %q, want a cvt module version", v)
+	}
 }
 
 func TestBuildHead(t *testing.T) {
@@ -45,7 +53,7 @@ func TestBuildHead(t *testing.T) {
 	if h.StartedUnixNS != started.UnixNano() || h.TZOffsetS != 3600 {
 		t.Errorf("start = %d tz %d", h.StartedUnixNS, h.TZOffsetS)
 	}
-	if h.Engine != (head.Engine{Name: "libghostty-vt", Commit: "108cacb17ed8990840cd14abfce43d8ed8503ca1"}) {
+	if h.Engine != (head.Engine{Name: "cvt", Commit: engineVersion()}) {
 		t.Errorf("engine = %+v", h.Engine)
 	}
 	if h.SessionID != id || h.Recorder != "shellshot "+Version {

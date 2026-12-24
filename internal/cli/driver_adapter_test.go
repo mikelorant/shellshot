@@ -9,7 +9,7 @@ import (
 	"github.com/mikelorant/shellshot/internal/recording/bin/event"
 	"github.com/mikelorant/shellshot/internal/script/keys"
 	"github.com/mikelorant/shellshot/internal/script/run"
-	"github.com/mikelorant/shellshot/internal/vt/ghostty"
+	"github.com/mikelorant/shellshot/internal/vt/cvt"
 )
 
 // fakeExecutor returns canned steps and records what it was given.
@@ -156,7 +156,7 @@ func TestLazyKeysNeedTheTerminal(t *testing.T) {
 func TestLazyKeysEncodeWithTheCapturedTerminal(t *testing.T) {
 	t.Parallel()
 	h := &termHolder{}
-	term, err := h.factory(ghostty.New)(40, 5)
+	term, err := h.factory(cvt.New)(40, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,6 +183,24 @@ func TestLazyKeysEncodeWithTheCapturedTerminal(t *testing.T) {
 	}
 	if got, err := k.EncodeText("a\nb"); err != nil || string(got) != "a\rb" {
 		t.Errorf("EncodeText = %q, %v, want a CR b", got, err)
+	}
+	// Shift gives the shifted character, as in a real terminal.
+	shiftA, err := keys.Parse("shift+a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := k.Encode(shiftA); err != nil || string(got) != "A" {
+		t.Errorf("shift+a = %q, %v, want A", got, err)
+	}
+	// cvt sends nothing for ctrl+tab; Encode turns that into an error so the
+	// press fails instead of doing nothing.
+	ctrlTab, err := keys.Parse("ctrl+tab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantErr = "the terminal sends no bytes for ctrl+tab in its current mode"
+	if got, err := k.Encode(ctrlTab); err == nil || err.Error() != wantErr || got != nil {
+		t.Errorf("ctrl+tab = %q, %v, want nil and error %q", got, err, wantErr)
 	}
 }
 

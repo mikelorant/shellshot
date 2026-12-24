@@ -342,6 +342,18 @@ func TestRecordScriptChildExitsEarlyFails(t *testing.T) {
 	}
 }
 
+func TestRecordScriptPressWithNoBytesFails(t *testing.T) {
+	t.Parallel()
+	r := runScriptCLI(t, "wait \"$\" 20s\npress ctrl+tab\n")
+	if r.code == 0 {
+		t.Fatalf("exit code = 0, want a failure\nstderr: %s", r.stderr)
+	}
+	want := "cannot press ctrl+tab: the terminal sends no bytes for ctrl+tab in its current mode"
+	if !strings.Contains(r.stderr, want) {
+		t.Errorf("stderr = %s, want %q", r.stderr, want)
+	}
+}
+
 func TestRecordScriptChildStatus(t *testing.T) {
 	t.Parallel()
 	src := "run exit 7\n"

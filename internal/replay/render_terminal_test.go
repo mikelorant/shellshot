@@ -11,23 +11,23 @@ import (
 	"github.com/mikelorant/shellshot/internal/replay"
 	"github.com/mikelorant/shellshot/internal/snapshot"
 	"github.com/mikelorant/shellshot/internal/vt"
-	"github.com/mikelorant/shellshot/internal/vt/ghostty"
+	"github.com/mikelorant/shellshot/internal/vt/cvt"
 )
 
 // TestRenderClearReproducesScreenOnTerminal feeds a series of screens to a
-// libghostty terminal through Render (without ever clearing it) and checks that
+// cvt terminal through Render (without ever clearing it) and checks that
 // it shows exactly what a terminal fed the program output directly shows. This
 // covers the overwrite drawing that replaced the clear-screen redraw: text that
 // fills the row, wide runes, styled blanks, content that shrinks between frames
 // and a hidden cursor.
 func TestRenderClearReproducesScreenOnTerminal(t *testing.T) {
 	const cols, rows = 20, 6
-	source, err := ghostty.New(cols, rows)
+	source, err := cvt.New(cols, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer source.Close()
-	viewer, err := ghostty.New(cols, rows)
+	viewer, err := cvt.New(cols, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,13 +70,13 @@ func TestRenderClearReproducesScreenOnTerminal(t *testing.T) {
 }
 
 // TestPlayEndsWithUsableTerminal plays two frames with a hidden cursor onto a
-// libghostty terminal that already shows a prompt line above, cancelling
+// cvt terminal that already shows a prompt line above, cancelling
 // during the wait after the second, and checks the screen afterwards: the last
 // frame is intact, the cursor is visible on its own line below the frame and
 // there is room to print under it.
 func TestPlayEndsWithUsableTerminal(t *testing.T) {
 	const cols, rows = 20, 8
-	term, err := ghostty.New(cols, rows)
+	term, err := cvt.New(cols, rows)
 	if err != nil {
 		t.Fatal(err)
 	}

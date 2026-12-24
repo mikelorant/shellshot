@@ -201,7 +201,7 @@ func TestRecordWritesBinaryRecording(t *testing.T) {
 	if len(h.Argv) != 3 || h.Argv[1] != "-c" || h.Argv[2] != "printf hi; sleep 0.2; printf there" {
 		t.Errorf("argv = %q", h.Argv)
 	}
-	if h.Engine.Name != "libghostty-vt" || h.Engine.Commit != ghosttyCommit {
+	if h.Engine.Name != "cvt" || h.Engine.Commit != engineVersion() {
 		t.Errorf("engine = %+v", h.Engine)
 	}
 	if h.Flags != 0 {

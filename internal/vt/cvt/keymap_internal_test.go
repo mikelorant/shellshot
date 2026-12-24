@@ -1,4 +1,4 @@
-package ghostty
+package cvt
 
 import (
 	"testing"
@@ -17,11 +17,17 @@ func TestKeyTableCoversEveryScriptKey(t *testing.T) {
 		}
 		e, ok := keyTable[c.Key]
 		if !ok {
-			t.Errorf("key %q has no libghostty mapping", name)
+			t.Errorf("key %q has no cvt mapping", name)
 			continue
 		}
-		if printable := e.text != ""; printable != (e.unshifted != 0) {
-			t.Errorf("key %q: text %q and code point %q must be both set or both empty", name, e.text, e.unshifted)
+		if e.code == 0 {
+			t.Errorf("key %q has no cvt key code", name)
+		}
+		if printable := e.typed != 0; printable != (e.shifted != 0) {
+			t.Errorf("key %q: typed %q and shifted %q must be both set or both zero", name, e.typed, e.shifted)
+		}
+		if len(name) == 1 && (e.code != rune(name[0]) || e.typed != rune(name[0])) {
+			t.Errorf("key %q: code %q, typed %q; want both %q", name, e.code, e.typed, name)
 		}
 	}
 	if len(keyTable) != len(names) {
@@ -30,12 +36,24 @@ func TestKeyTableCoversEveryScriptKey(t *testing.T) {
 }
 
 func TestKeyTableMapsDistinctKeys(t *testing.T) {
-	seen := map[int]keys.Key{}
+	seen := map[rune]keys.Key{}
 	for k, e := range keyTable {
-		if other, dup := seen[int(e.key)]; dup {
-			t.Errorf("keys %v and %v map to the same libghostty key %d", k, other, e.key)
+		if other, dup := seen[e.code]; dup {
+			t.Errorf("keys %v and %v map to the same cvt key %d", k, other, e.code)
 		}
-		seen[int(e.key)] = k
+		seen[e.code] = k
+	}
+}
+
+func TestKeyTableUSShifted(t *testing.T) {
+	for name, want := range map[string]rune{"a": 'A', "z": 'Z', "space": ' ', "1": '!', "2": '@', "5": '%', "8": '*', "9": '(', "0": ')'} {
+		c, err := keys.Parse(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := keyTable[c.Key].shifted; got != want {
+			t.Errorf("shift+%s types %q, want %q", name, got, want)
+		}
 	}
 }
 

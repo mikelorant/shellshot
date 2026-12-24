@@ -1,6 +1,5 @@
 # scripts
 
-* `build-libghostty.sh` - builds libghostty from the `third_party/ghostty` submodule (`make deps`).
 * `subset-cjk-font.sh` - regenerates the embedded Noto CJK subset.
 * `check-examples-render.sh` and `check-examples-render.py` - render every demo in `contrib/examples`
   and check it (`make check-examples`, see below).
@@ -31,7 +30,7 @@ until a font pin changes.
 Exit status 1 means findings, 2 that the check could not run. The Python helper uses only the
 standard library for the wrap check; the shell script runs it through `uv` (fonttools,
 zstandard, pinned) for the font check, so it needs `uv` or `python3` with those packages. It is
-not part of `make test`: it needs libghostty and `uv` and takes a minute. `check-examples-render.py
+not part of `make test`: it needs `uv` and takes a minute. `check-examples-render.py
 --selftest` runs the tracker's unit checks.
 
 ## Regenerating the Apple Color Emoji asset

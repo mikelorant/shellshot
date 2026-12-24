@@ -28,7 +28,7 @@ const (
 )
 
 // clusterSnapshot lays out a row of 10 columns: lead blanks, then the
-// cluster (a 2-cell base followed by zero-width runes, as libghostty
+// cluster (a 2-cell base followed by zero-width runes, as cvt
 // reports it with grapheme clustering on), then a trailing "x".
 func clusterSnapshot(lead int, cluster string, baseCells uint8) snapshot.Snapshot {
 	n := len([]rune(cluster))
@@ -352,7 +352,7 @@ func TestEmojiSequencePredicate(t *testing.T) {
 }
 
 // seg is a run of text whose first rune takes cells cells; the other runes
-// are zero-width followers in the same cell, as libghostty reports a cluster.
+// are zero-width followers in the same cell, as cvt reports a cluster.
 type seg struct {
 	text  string
 	cells uint8
@@ -395,7 +395,7 @@ func wideRunes(text string) []seg {
 // The emoji sheet: emoji sequences from the Apple set, the ones Apple's font
 // lacks (U+2640 FE0F has a glyph but no bitmap; the E18.0 monarch butterfly
 // has no glyph at all) coming from Noto, CJK and mixed text, laid out as
-// libghostty with grapheme clustering reports them.
+// cvt reports them.
 func TestGoldenEmojiSheet(t *testing.T) {
 	r, _ := newTestRenderer(t, Options{FontSize: 20})
 	sp := narrow(" ")

@@ -19,7 +19,7 @@ LABEL org.opencontainers.image.title="shellshot" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
-# bash comes with the base image; the binary only needs libc.
+# bash comes with the base image; the binary is static.
 RUN useradd --uid 1000 --create-home --shell /bin/bash shellshot \
  && install -d -o shellshot -g shellshot /work
 

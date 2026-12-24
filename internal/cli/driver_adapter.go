@@ -2,13 +2,14 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/mikelorant/shellshot/internal/script/keys"
 	"github.com/mikelorant/shellshot/internal/script/run"
 	"github.com/mikelorant/shellshot/internal/session"
 	"github.com/mikelorant/shellshot/internal/vt"
-	"github.com/mikelorant/shellshot/internal/vt/ghostty"
+	"github.com/mikelorant/shellshot/internal/vt/cvt"
 )
 
 // scriptExecutor is the part of *run.Executor that scriptDriver uses.
@@ -146,35 +147,36 @@ func (w watchedScreen) ShellForeground() (bool, error) { return w.scr.ShellForeg
 type termHolder struct{ term vt.Terminal }
 
 // factory returns a vt.Factory that makes terminals with inner and remembers
-// the latest one.
+// the latest one. inner must make cvt terminals, which the key encoder needs.
 func (h *termHolder) factory(inner vt.Factory) vt.Factory {
 	return func(cols, rows int) (vt.Terminal, error) {
 		t, err := inner(cols, rows)
-		if err == nil {
-			h.term = t
+		if err != nil {
+			return nil, err
 		}
-		return t, err
+		h.term = t
+		return t, nil
 	}
 }
 
-// lazyKeys is a run.Keys over a ghostty key encoder that is made when the
+// lazyKeys is a run.Keys over a cvt key encoder that is made when the
 // first key is needed, because the terminal does not exist when the executor
 // is built. It must be used only from the session goroutine.
 type lazyKeys struct {
 	holder *termHolder
-	enc    *ghostty.KeyEncoder
+	enc    *cvt.KeyEncoder
 }
 
 var _ run.Keys = (*lazyKeys)(nil)
 
-func (k *lazyKeys) encoder() (*ghostty.KeyEncoder, error) {
+func (k *lazyKeys) encoder() (*cvt.KeyEncoder, error) {
 	if k.enc != nil {
 		return k.enc, nil
 	}
 	if k.holder.term == nil {
 		return nil, errors.New("key encoder used before the terminal exists")
 	}
-	enc, err := ghostty.NewKeyEncoder(k.holder.term)
+	enc, err := cvt.NewKeyEncoder(k.holder.term)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +190,14 @@ func (k *lazyKeys) Encode(chord keys.Chord) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return enc.Encode(chord)
+	b, err := enc.Encode(chord)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) == 0 {
+		return nil, fmt.Errorf("the terminal sends no bytes for %s in its current mode", chord)
+	}
+	return b, nil
 }
 
 // EncodeText implements run.Keys.

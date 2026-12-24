@@ -37,7 +37,7 @@ than the fixed-width ones above are LEB128 uvarints; signed values use zigzag.
 - the size in cells (`--cols`, `--rows`, default the current terminal, else 80x24);
 - the tick length, 100 µs by default: all event times are multiples of it;
 - the start time and time zone offset;
-- the engine name and the libghostty commit the recorder was built against;
+- the engine name and the version of the engine the recorder was built with (`cvt` and its module version);
 - `TERM` and the command's argv as executed;
 - an environment allowlist: `TERM`, `COLORTERM`, `LANG`, `SHELL`;
 - a random 16-byte session id and the recorder name and version;

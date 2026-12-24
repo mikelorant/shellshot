@@ -84,7 +84,7 @@ class Cluster:
 
 
 class Term:
-    """Cursor tracking for a terminal of cols x rows, in the way libghostty moves it."""
+    """Cursor tracking for a terminal of cols x rows, in the way cvt moves it."""
 
     def __init__(self, cols, rows):
         self.cols = cols

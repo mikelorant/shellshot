@@ -11,7 +11,7 @@ import (
 	"github.com/mikelorant/shellshot/internal/pty"
 	"github.com/mikelorant/shellshot/internal/session"
 	"github.com/mikelorant/shellshot/internal/snapshot"
-	"github.com/mikelorant/shellshot/internal/vt/ghostty"
+	"github.com/mikelorant/shellshot/internal/vt/cvt"
 )
 
 // eot is the end-of-transmission byte (Ctrl-D) a terminal sends for EOF.
@@ -106,7 +106,7 @@ func capture(ctx context.Context, o captureOptions) (exitCode int, err error) {
 	if o.Events != nil {
 		o.Events.configure(&cfg)
 	}
-	return session.Run(ctx, p, ghostty.New, cfg, session.SinkFunc(discardFrame))
+	return session.Run(ctx, p, cvt.New, cfg, session.SinkFunc(discardFrame))
 }
 
 // discardFrame ignores a sampled frame: record logs raw events, not frames.

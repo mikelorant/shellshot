@@ -36,8 +36,8 @@ Module `github.com/mikelorant/shellshot`.
 cmd/shellshot               main: one line, no logic
 internal/cli                cobra commands and flags; wires concrete types. One file per command
 internal/snapshot           pure data: Snapshot, Cursor, Frame, Style, Wide (no dependencies)
-internal/vt                 Terminal interface and Factory (no cgo)
-internal/vt/ghostty         the only cgo package: libghostty adapter and key encoder
+internal/vt                 Terminal interface and Factory
+internal/vt/cvt             the terminal engine: charm.land/cvt adapter and key encoder
 internal/pty                spawn a command in a PTY: Read, Write, Resize, Wait, Close
 internal/tty                IsTerminal, Size, MakeRaw (wraps golang.org/x/term)
 internal/live               stdin -> process pump and live output tee (io interfaces only)
@@ -63,7 +63,7 @@ internal/render/theme       built-in themes and the JSON theme loader
 internal/script             .script lexer, parser and validator (pure Go)
 internal/script/keys        key chord text -> structured chord
 internal/script/run         lowering to a Plan, --list text, and the Executor state machine (no cgo, no pty)
-scripts/build-libghostty.sh, Makefile   dependency and build tooling
+Makefile                    build tooling
 ```
 
 Dependency rules, enforced in review:
@@ -71,7 +71,8 @@ Dependency rules, enforced in review:
 - `snapshot` imports nothing. `vt`, `export/timeline` and `render/theme` import only `snapshot`;
   `replay` imports only `snapshot` and `export/timeline` (it shares the idle cap and leading-blank
   policy).
-- Only `vt/ghostty` imports cgo and libghostty. Everything else builds without it.
+- Only `vt/cvt` imports the terminal engine (`charm.land/cvt` and the Charm packages it works with).
+  The program builds with `CGO_ENABLED=0`.
 - Only `cli` imports cobra and wires concrete types.
 - `export/apng`, `gif` and `webp` are sinks for `export/pipeline`; `export/svg` imports `timeline`,
   `snapshot` and the render packages. `export/format` is the only package that knows all formats.
@@ -80,11 +81,12 @@ Dependency rules, enforced in review:
 - `session` imports `snapshot` and `vt`, and talks to the PTY through interfaces it declares.
 - Declare interfaces at the consumer.
 
-## libghostty
+## cvt
 
-libghostty-vt is built from the pinned `third_party/ghostty` submodule with zig; the Go binding
-`go.mitchellh.com/libghostty` links it through pkg-config. The pin and the build are described in
-[development.md](development.md). The recording header stores the pinned commit as the engine version.
+The terminal engine is `charm.land/cvt`, a pure Go emulator, so there is no C toolchain, submodule
+or pkg-config step; see [development.md](development.md) for the build. The recording header stores
+the cvt module version as the engine version. Recordings made with the earlier libghostty engine
+still load: the engine name and version are free-form strings.
 
 ## Recording: how `record` writes
 
@@ -125,10 +127,10 @@ The format is in [format.md](format.md). The wiring:
   around `vt.Factory` keeps the terminal, and the encoder is made on first use. Both live on the session
   goroutine, the one that polls the driver.
 - A scripted run has no terminal to answer the program's queries, so it builds the terminal with
-  `ghostty.NewAnswering` (libghostty's write-pty, size and colour-scheme effects, with the default theme's
-  colours). The replies are produced inside `Write`, on the session goroutine, and go to `live.Replies`:
+  `cvt.NewAnswering` (replies to queries, size and colour-scheme reports, with the default theme's
+  colours). The replies of a `Write` are all handed over, on a goroutine of the terminal's own, before it returns, and go to `live.Replies`:
   a bounded queue that a goroutine of its own writes to the PTY, so a child that asks and never reads
-  cannot stall the loop that reads its output. Interactive `record` and `export` use `ghostty.New` and
+  cannot stall the loop that reads its output. Interactive `record` and `export` use `cvt.New` and
   answer nothing. With `--watch`, `live.TeeHidingQueries` removes the queries from the display copy.
 - A failure ends the run through `session`: open spans are ended, the child is killed and `EXIT` is logged,
   so the partial recording is complete. A cancelled run ends its spans but writes no `EXIT`.
@@ -136,7 +138,7 @@ The format is in [format.md](format.md). The wiring:
 ## Cell widths (`Snapshot.Widths`)
 
 `Lines` holds text, so a rune is not always one terminal cell. `Spans` and `Widths` both index runes.
-`Widths` records only the exceptions so the rasteriser places runes in the cell columns libghostty used:
+`Widths` records only the exceptions so the rasteriser places runes in the cell columns cvt used:
 `nil` (every rune is one cell) or exactly `Rows` entries, one `[]snapshot.Wide{Rune, Cells}` per line.
 `Cells` is 2 for a wide rune (CJK) or 0 for a zero-width rune (a combining mark). Entries are sorted by
 `Rune`, unique and within the line (`Snapshot.Validate`). `Snapshot.Columns(row)` returns each rune's
@@ -150,7 +152,7 @@ meaningful only up to the last rune. `Snapshot.Text()` right-trims every line, a
 Widths are produced by replaying a recording (`recording/frames`) and are not stored in it. The adapter
 enables grapheme clustering (mode 2027), so an emoji sequence (ZWJ family, flag, skin tone, keycap,
 `U+FE0F`) is one cluster: a base rune of 1 or 2 cells followed by `Cells: 0` runes. See
-`internal/vt/ghostty/doc.go`.
+`internal/vt/cvt/doc.go`.
 
 ## Rendering
 

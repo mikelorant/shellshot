@@ -1,4 +1,4 @@
-package ghostty_test
+package cvt_test
 
 import (
 	"reflect"

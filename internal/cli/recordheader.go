@@ -3,6 +3,7 @@ package cli
 import (
 	"crypto/rand"
 	"fmt"
+	"runtime/debug"
 	"time"
 
 	"github.com/mikelorant/shellshot/internal/recording/bin"
@@ -10,13 +11,27 @@ import (
 	"github.com/mikelorant/shellshot/internal/recording/bin/head"
 )
 
-// The terminal engine recorded in the HEAD chunk: libghostty-vt as built from
-// the third_party/ghostty submodule, pinned to ghosttyCommit. Update the
-// commit together with the submodule pointer (see docs/ARCHITECTURE.md).
+// The terminal engine recorded in the HEAD chunk: charm.land/cvt, with the
+// module version the binary was built with as its commit.
 const (
-	engineName    = "libghostty-vt"
-	ghosttyCommit = "108cacb17ed8990840cd14abfce43d8ed8503ca1"
+	engineName = "cvt"
+	cvtModule  = "charm.land/cvt"
 )
+
+// engineVersion returns the version of the cvt module linked into the binary,
+// or "unknown" when the build information has none.
+func engineVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	for _, dep := range info.Deps {
+		if dep.Path == cvtModule && dep.Version != "" {
+			return dep.Version
+		}
+	}
+	return "unknown"
+}
 
 // recordedEnv lists the only environment variables written to a recording.
 // Everything else (and the working directory and host name) is left out so a
@@ -65,7 +80,7 @@ func buildHead(in headInputs) head.Head {
 		Rows:          in.Rows,
 		StartedUnixNS: in.Started.UnixNano(),
 		TZOffsetS:     int64(tzOffset),
-		Engine:        head.Engine{Name: engineName, Commit: ghosttyCommit},
+		Engine:        head.Engine{Name: engineName, Commit: engineVersion()},
 		Term:          term,
 		Argv:          in.Argv,
 		Env:           env,

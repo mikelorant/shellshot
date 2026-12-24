@@ -32,7 +32,9 @@ const exportEmojiCols = 3*9 + 4 // nine emoji with a space after each, then 世�
 func writeEmojiRecording(t *testing.T) string {
 	t.Helper()
 	data := buildRecording(t, head.Head{Cols: exportEmojiCols, Rows: 1}, bin.WriterOptions{}, func(w *bin.Writer, _ *bytes.Buffer) {
-		must(t, w.Output(100*time.Millisecond, []byte(strings.Join(exportEmoji, " ")+" 世界")))
+		// Position 世界 at column 3*9+1 (1-based) so its column does not shift when
+		// cvt gives U+1FACC (Unicode 18) width 1 instead of 2.
+		must(t, w.Output(100*time.Millisecond, []byte(strings.Join(exportEmoji, " ")+"\x1b[28G世界")))
 		must(t, w.Exit(200*time.Millisecond, 0))
 	})
 	return writeFile(t, "emoji-sheet.shot", data)
@@ -128,8 +130,14 @@ func TestExportEmojiSets(t *testing.T) {
 	}
 	for i, cluster := range exportEmoji {
 		cells := cellRect(t, 3*i, 2)
+		// cvt's Unicode 17 width tables give U+1FACC (Unicode 18) width 1, so
+		// drawEmoji fits it into one cell instead of two (~48 inked pixels).
+		minInked := 60
+		if cluster == "\U0001FACC" {
+			minInked = 30
+		}
 		for name, img := range map[string]*image.RGBA{"apple": apple, "noto": noto} {
-			if n := inked(img, cells); n < 60 {
+			if n := inked(img, cells); n < minInked {
 				t.Errorf("%s set: %+q has %d inked pixels in its two cells", name, cluster, n)
 			}
 		}

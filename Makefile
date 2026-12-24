@@ -1,13 +1,7 @@
-export PKG_CONFIG_PATH := $(CURDIR)/build/libghostty/lib/pkgconfig
-export CGO_ENABLED := 1
-
-.PHONY: deps build test vet fmt noto-asset emoji-asset examples showcase check-showcase test-examples test-scripts check-examples docker-build docker-smoke release-libs release-check snapshot clean distclean
-
-deps:
-	./scripts/build-libghostty.sh
+.PHONY: build test vet fmt noto-asset emoji-asset examples showcase check-showcase test-examples test-scripts check-examples docker-build docker-smoke release-check snapshot clean distclean
 
 build:
-	go build -o bin/shellshot ./cmd/shellshot
+	CGO_ENABLED=0 go build -o bin/shellshot ./cmd/shellshot
 
 test: check-showcase
 	go test ./...
@@ -49,7 +43,7 @@ test-scripts: build
 	./scripts/test-scripts.sh
 
 # Renders every example for real and fails on lines that wrap past column 80 and on characters no
-# embedded font has (needs bin/shellshot, libghostty and uv; takes a minute or two; not part of make test).
+# embedded font has (needs bin/shellshot and uv; takes a minute or two; not part of make test).
 check-examples: build
 	./scripts/check-examples-render.sh
 
@@ -68,7 +62,7 @@ emoji-asset:
 		--with uharfbuzz==0.57.0 --with imagequant==1.1.5 --with zstandard==0.25.0 \
 		python scripts/build-apple-emoji-asset.py
 
-# Builds the container image shellshot:dev (needs the ghostty submodule: see docs/development.md).
+# Builds the container image shellshot:dev.
 docker-build:
 	docker build \
 		--build-arg VERSION="$$(git describe --tags --always --dirty)" \
@@ -85,26 +79,17 @@ docker-smoke:
 	file "$$dir/smoke.png" | grep -q 'PNG image data'; \
 	file "$$dir/smoke.png"
 
-# Release builds (see docs/development.md, "Releases"; needs goreleaser and zig 0.17).
-# Builds libghostty-vt for the four release targets into build/libghostty-<os>-<arch>, one zig
-# invocation per target (glibc 2.28 is the minimum for the Linux binaries).
-release-libs:
-	./scripts/build-libghostty.sh x86_64-linux-gnu.2.28
-	./scripts/build-libghostty.sh aarch64-linux-gnu.2.28
-	./scripts/build-libghostty.sh x86_64-macos
-	./scripts/build-libghostty.sh aarch64-macos
-
+# Release builds (see docs/development.md, "Releases"; needs goreleaser).
 release-check:
 	goreleaser check
 
-# Builds all four archives and checksum.txt into dist/ without a tag, network or publishing
-# (run `make release-libs` first).
+# Builds all four archives and checksum.txt into dist/ without a tag, network or publishing.
 snapshot:
-	PWD="$(CURDIR)" SDKROOT="$${SDKROOT:-$$(xcrun --show-sdk-path 2>/dev/null)}" goreleaser release --snapshot --clean --skip=publish
+	goreleaser release --snapshot --clean --skip=publish
 
 clean:
 	rm -rf bin dist
 
-# Also removes the libghostty build output (rebuild with `make deps`).
+# Also removes build/ (the example and showcase output).
 distclean: clean
 	rm -rf build

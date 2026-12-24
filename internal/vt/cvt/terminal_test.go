@@ -1,4 +1,4 @@
-package ghostty_test
+package cvt_test
 
 import (
 	"errors"
@@ -7,12 +7,12 @@ import (
 
 	"github.com/mikelorant/shellshot/internal/snapshot"
 	"github.com/mikelorant/shellshot/internal/vt"
-	"github.com/mikelorant/shellshot/internal/vt/ghostty"
+	"github.com/mikelorant/shellshot/internal/vt/cvt"
 )
 
 func newTerminal(t *testing.T, cols, rows int) vt.Terminal {
 	t.Helper()
-	term, err := ghostty.New(cols, rows)
+	term, err := cvt.New(cols, rows)
 	if err != nil {
 		t.Fatalf("New(%d, %d): %v", cols, rows, err)
 	}
@@ -145,9 +145,135 @@ func TestResize(t *testing.T) {
 	}
 }
 
+// cvt rewraps the main screen when the width changes: a line that wrapped at
+// the right edge is one line again when the screen gets wide enough, and a
+// line that ended with a newline never joins the next. The ghostty engine
+// gives the same lines for all of these.
+func TestResizeRewrapsWrappedLines(t *testing.T) {
+	term := newTerminal(t, 10, 4)
+	write(t, term, "abcdefghijklmno")
+	wantLines(t, snap(t, term), 4, "abcdefghij", "klmno")
+
+	for _, tc := range []struct {
+		cols  int
+		lines []string
+	}{
+		{5, []string{"abcde", "fghij", "klmno"}},
+		{10, []string{"abcdefghij", "klmno"}},
+		{20, []string{"abcdefghijklmno"}},
+	} {
+		if err := term.Resize(tc.cols, 4); err != nil {
+			t.Fatalf("Resize(%d, 4): %v", tc.cols, err)
+		}
+		s := snap(t, term)
+		wantLines(t, s, 4, tc.lines...)
+		if s.Cols != tc.cols {
+			t.Errorf("Cols = %d, want %d", s.Cols, tc.cols)
+		}
+	}
+}
+
+func TestResizeKeepsHardLineBreaks(t *testing.T) {
+	term := newTerminal(t, 10, 4)
+	write(t, term, "abcdefghij\r\nxyz")
+
+	for _, tc := range []struct {
+		cols  int
+		lines []string
+	}{
+		{5, []string{"abcde", "fghij", "xyz"}},
+		{10, []string{"abcdefghij", "xyz"}},
+		{20, []string{"abcdefghij", "xyz"}},
+	} {
+		if err := term.Resize(tc.cols, 4); err != nil {
+			t.Fatalf("Resize(%d, 4): %v", tc.cols, err)
+		}
+		wantLines(t, snap(t, term), 4, tc.lines...)
+	}
+}
+
+// Text written after a narrowing resize continues after what was there,
+// wherever the cursor was at the right edge.
+func TestResizeThenWriteContinuesTheText(t *testing.T) {
+	term := newTerminal(t, 10, 4)
+	write(t, term, "abcdefgh")
+	if err := term.Resize(4, 4); err != nil {
+		t.Fatal(err)
+	}
+	write(t, term, "Z")
+
+	s := snap(t, term)
+	wantLines(t, s, 4, "abcd", "efgh", "Z")
+	if s.Cursor.X != 1 || s.Cursor.Y != 2 {
+		t.Errorf("cursor = (%d, %d), want (1, 2)", s.Cursor.X, s.Cursor.Y)
+	}
+}
+
+func TestResizeKeepsTheCursorAfterAFullLine(t *testing.T) {
+	term := newTerminal(t, 5, 3)
+	write(t, term, "abcde")
+	if err := term.Resize(8, 3); err != nil {
+		t.Fatal(err)
+	}
+	write(t, term, "X")
+	wantLines(t, snap(t, term), 3, "abcdeX")
+}
+
+func TestResizeRewrapsWideCharacters(t *testing.T) {
+	term := newTerminal(t, 6, 3)
+	write(t, term, "ab\u4e16cd")
+	wantLines(t, snap(t, term), 3, "ab\u4e16cd")
+
+	if err := term.Resize(3, 3); err != nil {
+		t.Fatal(err)
+	}
+	s := snap(t, term)
+	wantLines(t, s, 3, "ab", "\u4e16c", "d")
+	wantWidths(t, s, 1, snapshot.Wide{Rune: 0, Cells: 2})
+
+	if err := term.Resize(6, 3); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, snap(t, term), 3, "ab\u4e16cd")
+}
+
+// The alternate screen keeps its own contents and the main screen is rewrapped
+// underneath it.
+func TestResizeRewrapsTheMainScreenBehindTheAlternateScreen(t *testing.T) {
+	term := newTerminal(t, 10, 4)
+	write(t, term, "abcdefghijklmno\x1b[?1049h\x1b[HZZZZZZZZZZZZZ")
+	wantLines(t, snap(t, term), 4, "ZZZZZZZZZZ", "ZZZ")
+
+	if err := term.Resize(5, 4); err != nil {
+		t.Fatal(err)
+	}
+	write(t, term, "\x1b[?1049l")
+	wantLines(t, snap(t, term), 4, "abcde", "fghij", "klmno")
+
+	if err := term.Resize(10, 4); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, snap(t, term), 4, "abcdefghij", "klmno")
+}
+
+func TestResizeFewerRowsKeepsTheBottomAndMoreRowsBringsBackTheTop(t *testing.T) {
+	term := newTerminal(t, 10, 4)
+	write(t, term, "1\r\n2\r\n3\r\n4")
+
+	if err := term.Resize(10, 2); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, snap(t, term), 2, "3", "4")
+
+	if err := term.Resize(10, 4); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, snap(t, term), 4, "1", "2", "3", "4")
+}
+
 func TestInvalidSizes(t *testing.T) {
 	for _, size := range [][2]int{{0, 5}, {5, 0}, {-1, 5}, {5, -1}, {70000, 5}, {5, 70000}} {
-		if term, err := ghostty.New(size[0], size[1]); err == nil {
+		if term, err := cvt.New(size[0], size[1]); err == nil {
 			term.Close()
 			t.Errorf("New(%d, %d) succeeded, want error", size[0], size[1])
 		}
@@ -193,7 +319,7 @@ func TestSnapshotDoesNotAlias(t *testing.T) {
 }
 
 func TestCloseIsIdempotentAndGuardsUse(t *testing.T) {
-	term, err := ghostty.New(10, 2)
+	term, err := cvt.New(10, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,13 +330,48 @@ func TestCloseIsIdempotentAndGuardsUse(t *testing.T) {
 		t.Fatalf("second Close: %v", err)
 	}
 
-	if _, err := term.Write([]byte("x")); !errors.Is(err, ghostty.ErrClosed) {
+	if _, err := term.Write([]byte("x")); !errors.Is(err, cvt.ErrClosed) {
 		t.Errorf("Write after Close error = %v, want ErrClosed", err)
 	}
-	if err := term.Resize(5, 5); !errors.Is(err, ghostty.ErrClosed) {
+	if err := term.Resize(5, 5); !errors.Is(err, cvt.ErrClosed) {
 		t.Errorf("Resize after Close error = %v, want ErrClosed", err)
 	}
-	if _, err := term.Snapshot(); !errors.Is(err, ghostty.ErrClosed) {
+	if _, err := term.Snapshot(); !errors.Is(err, cvt.ErrClosed) {
 		t.Errorf("Snapshot after Close error = %v, want ErrClosed", err)
+	}
+}
+
+func TestSnapshotShowsTheLiveScreenDuringSynchronizedOutput(t *testing.T) {
+	term := newTerminal(t, 20, 4)
+	write(t, term, "hello")
+	write(t, term, "\x1b[?2026h")
+	write(t, term, "\x1b[2J\x1b[Hworld")
+
+	wantLines(t, snap(t, term), 4, "world")
+}
+
+func TestSnapshotShowsTheLiveCursorDuringSynchronizedOutput(t *testing.T) {
+	term := newTerminal(t, 20, 4)
+	write(t, term, "\x1b[?2026hab\x1b[3;3H")
+
+	s := snap(t, term)
+	wantLines(t, s, 4, "ab")
+	if want := (snapshot.Cursor{X: 2, Y: 2, Visible: true}); s.Cursor != want {
+		t.Errorf("Cursor = %+v, want %+v", s.Cursor, want)
+	}
+}
+
+func TestSnapshotDuringSynchronizedOutputSendsNoReply(t *testing.T) {
+	var got []byte
+	term, err := cvt.NewAnswering(func(p []byte) { got = append(got, p...) })(20, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { term.Close() })
+	write(t, term, "\x1b[?2026hab")
+
+	wantLines(t, snap(t, term), 4, "ab")
+	if len(got) != 0 {
+		t.Errorf("replies = %q, want none", got)
 	}
 }

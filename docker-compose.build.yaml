@@ -1,7 +1,6 @@
 # Override that builds the shellshot image from source instead of pulling the published one.
-# For developers; it needs the repository checkout and the ghostty submodule:
+# For developers; it needs the repository checkout:
 #
-#   git submodule update --init --depth 1 third_party/ghostty
 #   docker compose -f docker-compose.yaml -f docker-compose.build.yaml build
 #
 # Run the local build with the same pair of files:

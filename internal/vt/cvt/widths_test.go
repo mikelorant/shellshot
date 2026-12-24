@@ -1,4 +1,4 @@
-package ghostty_test
+package cvt_test
 
 import (
 	"reflect"
@@ -109,52 +109,13 @@ func TestWidthsCombiningMarkOnWideCharacter(t *testing.T) {
 	wantCursorAtLineEnd(t, s, 0)
 }
 
-// With grapheme clustering (mode 2027) switched off by the program, a
-// variation selector after a narrow base stays one cell wide.
-func TestWidthsVariationSelectorWithoutGraphemeClustering(t *testing.T) {
-	term := newTerminal(t, 20, 1)
-	write(t, term, "\x1b[?2027l\u2764\ufe0fx")
-
-	s := snap(t, term)
-	wantLines(t, s, 1, "\u2764\ufe0fx")
-	wantWidths(t, s, 0, snapshot.Wide{Rune: 1, Cells: 0})
-	wantCursorAtLineEnd(t, s, 0)
-}
-
-// Grapheme clustering is on by default: VS16 turns the base into a wide emoji.
+// Grapheme clustering is always on in cvt: VS16 turns the base into a wide emoji.
 func TestWidthsVariationSelectorWithGraphemeClustering(t *testing.T) {
 	term := newTerminal(t, 20, 1)
 	write(t, term, "\u2764\ufe0fx")
 
 	s := snap(t, term)
 	wantWidths(t, s, 0, snapshot.Wide{Rune: 0, Cells: 2}, snapshot.Wide{Rune: 1, Cells: 0})
-	wantCursorAtLineEnd(t, s, 0)
-}
-
-// With the mode off libghostty joins a ZWJ to the cell of the emoji before
-// it, so each wide emoji cell holds its emoji and the joiner after it.
-func TestWidthsZeroWidthJoinerSequenceWithoutGraphemeClustering(t *testing.T) {
-	term := newTerminal(t, 20, 1)
-	write(t, term, "\x1b[?2027l\U0001F468\u200d\U0001F469\u200d\U0001F467x")
-
-	s := snap(t, term)
-	wantLines(t, s, 1, "\U0001F468\u200d\U0001F469\u200d\U0001F467x")
-	wantWidths(t, s, 0,
-		snapshot.Wide{Rune: 0, Cells: 2}, snapshot.Wide{Rune: 1, Cells: 0},
-		snapshot.Wide{Rune: 2, Cells: 2}, snapshot.Wide{Rune: 3, Cells: 0},
-		snapshot.Wide{Rune: 4, Cells: 2})
-	wantCursorAtLineEnd(t, s, 0)
-}
-
-// Without grapheme clustering the skin tone modifier is an emoji of its own,
-// two cells wide.
-func TestWidthsSkinToneModifierWithoutGraphemeClustering(t *testing.T) {
-	term := newTerminal(t, 20, 1)
-	write(t, term, "\x1b[?2027l\U0001F44D\U0001F3FDx")
-
-	s := snap(t, term)
-	wantLines(t, s, 1, "\U0001F44D\U0001F3FDx")
-	wantWidths(t, s, 0, snapshot.Wide{Rune: 0, Cells: 2}, snapshot.Wide{Rune: 1, Cells: 2})
 	wantCursorAtLineEnd(t, s, 0)
 }
 
@@ -197,6 +158,21 @@ func TestWidthsGraphemeClusteringSurvivesReset(t *testing.T) {
 
 	s := snap(t, term)
 	wantWidths(t, s, 0, snapshot.Wide{Rune: 0, Cells: 2}, snapshot.Wide{Rune: 1, Cells: 0})
+}
+
+// cvt ignores a program that resets mode 2027 and reports it as permanently set
+// (CSI ? 2027 $ p answers 3), so clustering stays on. ghostty honours the reset
+// and ends up with the same text but separate cells for the cluster's parts.
+func TestWidthsGraphemeClusteringCannotBeReset(t *testing.T) {
+	term := newTerminal(t, 20, 1)
+	write(t, term, "\x1b[?2027l\U0001F44D\U0001F3FDx")
+
+	s := snap(t, term)
+	wantLines(t, s, 1, "\U0001F44D\U0001F3FDx")
+	wantWidths(t, s, 0, snapshot.Wide{Rune: 0, Cells: 2}, snapshot.Wide{Rune: 1, Cells: 0})
+	if got, want := s.Cursor.X, 3; got != want {
+		t.Errorf("cursor X = %d, want %d", got, want)
+	}
 }
 
 func TestWidthsWideCharacterWrapsAtRightEdge(t *testing.T) {
