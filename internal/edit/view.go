@@ -1475,7 +1475,7 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 				rightStyle := cardBg + fgMuted
 				if inPlayhead {
 					rightBadge = "● "
-					rightStyle = cardBg + fgGreen
+					rightStyle = cardBg + fgWhite
 				}
 				rightW := ansi.StringWidth(rightBadge)
 

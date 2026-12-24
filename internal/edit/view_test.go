@@ -1773,7 +1773,7 @@ func TestRenderSpansPanelEndDotOnTrailingSpan(t *testing.T) {
 	st.Playhead = dur
 	_, _, _, _, spans := docSnapshot(doc)
 
-	// Height 12 forces 2-row cards where inPlayhead renders the green "● " dot.
+	// Height 12 forces 2-row cards where inPlayhead renders the white "● " dot.
 	layout := Layout{SpansPanel: Rect{X: 0, Y: 0, W: 38, H: 12}, Cols: 38, Rows: 12}
 	var b strings.Builder
 	var hits HitMap
@@ -1805,8 +1805,8 @@ func TestRenderSpansPanelEndDotOnTrailingSpan(t *testing.T) {
 	if strings.Contains(tailRow, "● ACTIVE") || strings.Contains(tailRow, "SELECTED") {
 		t.Fatalf("unselected trailing span must not show ACTIVE or SELECTED badge, got %q", tailRow)
 	}
-	if !strings.Contains(b.String(), fgGreen+"● ") {
-		t.Fatalf("expected green playhead dot on trailing span ending at dur")
+	if !strings.Contains(b.String(), fgWhite+"● ") {
+		t.Fatalf("expected white playhead dot on trailing span ending at dur")
 	}
 }
 
@@ -1846,7 +1846,7 @@ func TestRenderSpansPanelSelectedHighlightAndPlayheadDot(t *testing.T) {
 			selName:      "intro",
 			otherName:    "secret",
 			wantSelSeq:   bgCardActive + fgBlue + "▌",
-			wantDotSeq:   bgCardActive + fgGreen + "● ",
+			wantDotSeq:   bgCardActive + fgWhite + "● ",
 			wantOtherSeq: bgHidden + fgRed + "▍",
 		},
 		{
@@ -1856,7 +1856,7 @@ func TestRenderSpansPanelSelectedHighlightAndPlayheadDot(t *testing.T) {
 			selName:      "secret",
 			otherName:    "intro",
 			wantSelSeq:   bgHiddenStrong + fgRed + "▌",
-			wantDotSeq:   bgHiddenStrong + fgGreen + "● ",
+			wantDotSeq:   bgHiddenStrong + fgWhite + "● ",
 			wantOtherSeq: bgCard + fgBlue + "▍",
 		},
 	}
