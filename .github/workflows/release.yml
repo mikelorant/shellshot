@@ -85,7 +85,7 @@ jobs:
           cp LICENSE NOTICE dist/context/
           ls -l dist/context/linux/*/shellshot
 
-      # The image only copies prebuilt binaries, but its useradd step runs in the arm64 image.
+      # The image only copies prebuilt binaries, but its bash install and adduser step run in the arm64 image.
       - uses: docker/setup-qemu-action@v4
 
       - uses: docker/setup-buildx-action@v4

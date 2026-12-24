@@ -184,7 +184,7 @@ run):
   and `checksum.txt` as the `archives` workflow artifact (kept 14 days).
 - `image` (Linux runner, `packages: write`) takes the Linux binaries out of those archives, so the
   image holds exactly the release bits, and assembles `Dockerfile.release` for linux/amd64 and
-  linux/arm64 (QEMU only runs `useradd` in the arm64 base image; nothing is compiled). It smoke-tests
+  linux/arm64 (QEMU only installs `bash` and runs `adduser` in the arm64 base image; nothing is compiled). It smoke-tests
   the amd64 image (`version`, `record`, `export`, `file` on the PNG) and pushes
   `ghcr.io/mikelorant/shellshot` on tags only: `X.Y.Z`, `X.Y` and `latest` for a stable tag, just
   `X.Y.Z-rc.1` for a prerelease. A dry run builds the image and pushes nothing.

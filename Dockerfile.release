@@ -7,8 +7,8 @@
 #
 #   docker buildx build -f Dockerfile.release --platform linux/amd64,linux/arm64 <context>
 #
-# The only RUN step is a useradd in the target's own Debian image (QEMU for the non-native arch).
-FROM debian:bookworm-slim
+# The only RUN step installs bash and runs adduser in the target's own Alpine image (QEMU for the non-native arch).
+FROM alpine:3.25
 
 ARG TARGETARCH
 ARG VERSION=dev
@@ -19,9 +19,10 @@ LABEL org.opencontainers.image.title="shellshot" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
-# bash comes with the base image; the binary is static.
-RUN useradd --uid 1000 --create-home --shell /bin/bash shellshot \
- && install -d -o shellshot -g shellshot /work
+# The binary is static; bash is installed for interactive shells and scripts.
+RUN apk add --no-cache bash \
+ && adduser -D -u 1000 -h /home/shellshot -s /bin/bash shellshot \
+ && mkdir -p /work && chown shellshot:shellshot /work
 
 COPY --chmod=0755 linux/${TARGETARCH}/shellshot /usr/local/bin/shellshot
 COPY LICENSE NOTICE /usr/share/doc/shellshot/
