@@ -383,7 +383,7 @@ func renderSettingsPanel(b *strings.Builder, layout Layout, st ViewState, hits *
 	innerW := p.W - 2
 	innerH := p.H - 2
 
-	// Row 1: Speed selector (clickable BtnSpeed cycles speed).
+	// Row 1: Speed selector (segmented control, clickable BtnSpeed cycles speed).
 	if innerH >= 1 {
 		speed := st.Speed
 		if speed <= 0 {
@@ -391,104 +391,89 @@ func renderSettingsPanel(b *strings.Builder, layout Layout, st ViewState, hits *
 		}
 		speeds := []float64{0.5, 1, 2, 4}
 		label := " Speed   "
-		sep := "  "
-		if innerW < 27 {
-			label = " Speed  "
-			sep = " "
-		}
 		labelW := ansi.StringWidth(label)
-		moveTo(b, innerX, innerY)
-		b.WriteString(bgPanel + fgMuted + label + ansiReset)
+		if labelW <= innerW {
+			moveTo(b, innerX, innerY)
+			b.WriteString(bgPanel + fgMuted + label + ansiReset)
 
-		sx := innerX + labelW
-		groupStart := sx
-		groupW := 0
-		for i, sp := range speeds {
-			if i > 0 {
-				if sx+ansi.StringWidth(sep) > innerX+innerW {
+			sx := innerX + labelW
+			groupStart := sx
+			groupW := 0
+			for _, sp := range speeds {
+				lbl := fmt.Sprintf(" %g× ", sp)
+				lw := ansi.StringWidth(lbl)
+				if sx+lw > innerX+innerW {
 					break
 				}
-				b.WriteString(bgPanel + sep)
-				sx += ansi.StringWidth(sep)
-				groupW += ansi.StringWidth(sep)
+				isCurrent := math.Abs(speed-sp) < 0.01
+				style := bgPill + fgMuted
+				if isCurrent {
+					style = bgPillBlue + ansiBold + fgBlue
+				}
+				if st.HoverButton == BtnSpeed && isCurrent {
+					style = bgPillHover + ansiBold + fgWhite
+				}
+				b.WriteString(style + lbl + ansiReset)
+				sx += lw
+				groupW += lw
 			}
-			lbl := fmt.Sprintf("%g×", sp)
-			lw := ansi.StringWidth(lbl)
-			if sx+lw > innerX+innerW {
-				break
+			if groupW > 0 {
+				addBoundedHit(hits, layout, HitRegion{
+					Kind:     HitButton,
+					Rect:     Rect{X: groupStart, Y: innerY, W: groupW, H: 1},
+					Button:   BtnSpeed,
+					SpanIdx:  -1,
+					Priority: hitPriorityButton,
+				})
 			}
-			isCurrent := math.Abs(speed-sp) < 0.01
-			style := bgPanel + fgDim
-			if isCurrent {
-				style = bgPillBlue + ansiBold + fgBlue
-			}
-			if st.HoverButton == BtnSpeed && isCurrent {
-				style = bgPillHover + ansiBold + fgWhite
-			}
-			b.WriteString(style + lbl + ansiReset)
-			sx += lw
-			groupW += lw
-		}
-		if groupW > 0 {
-			addBoundedHit(hits, layout, HitRegion{
-				Kind:     HitButton,
-				Rect:     Rect{X: groupStart, Y: innerY, W: groupW, H: 1},
-				Button:   BtnSpeed,
-				SpanIdx:  -1,
-				Priority: hitPriorityButton,
-			})
 		}
 	}
 
-	// Row 2: Loop and Hidden toggles side-by-side with fixed-width "ON " padding.
-	if innerH >= 2 {
-		toggleY := innerY + 1
+	// Rows 2-3: Loop and Hidden toggles aligned with Details key/value grid.
+	toggles := []struct {
+		row     int
+		label   string
+		id      ButtonID
+		on      bool
+		onStyle string
+	}{
+		{1, " Loop    ", BtnLoop, st.Loop, bgPillGreen + ansiBold + fgGreen},
+		{2, " Hidden  ", BtnShowHidden, st.ShowHidden, bgHiddenStrong + ansiBold + fgRed},
+	}
+	for _, tg := range toggles {
+		if innerH < tg.row+1 {
+			continue
+		}
+		labelW := ansi.StringWidth(tg.label)
+		if labelW > innerW {
+			continue
+		}
+		rowY := innerY + tg.row
+		moveTo(b, innerX, rowY)
+		b.WriteString(bgPanel + fgMuted + tg.label + ansiReset)
 
-		loopLabel := " Loop OFF "
-		loopStyle := bgPill + fgMuted
-		if st.Loop {
-			loopLabel = " Loop ON  "
-			loopStyle = bgPillGreen + ansiBold + fgGreen
+		val := " OFF "
+		style := bgPill + fgMuted
+		if tg.on {
+			val = " ON  "
+			style = tg.onStyle
 		}
-		if st.HoverButton == BtnLoop {
-			loopStyle = bgPillHover + ansiBold + fgWhite
+		if st.HoverButton == tg.id {
+			style = bgPillHover + ansiBold + fgWhite
 		}
-
-		hiddenLabel := " Hidden OFF "
-		hiddenStyle := bgPill + fgMuted
-		if st.ShowHidden {
-			hiddenLabel = " Hidden ON  "
-			hiddenStyle = bgHiddenStrong + ansiBold + fgRed
+		sx := innerX + labelW
+		lw := ansi.StringWidth(val)
+		if sx+lw > innerX+innerW {
+			continue
 		}
-		if st.HoverButton == BtnShowHidden {
-			hiddenStyle = bgPillHover + ansiBold + fgWhite
-		}
-
-		px := innerX + 1
-		toggles := []struct {
-			id    ButtonID
-			label string
-			style string
-		}{
-			{BtnLoop, loopLabel, loopStyle},
-			{BtnShowHidden, hiddenLabel, hiddenStyle},
-		}
-		for _, tg := range toggles {
-			tw := ansi.StringWidth(tg.label)
-			if px+tw > innerX+innerW {
-				break
-			}
-			moveTo(b, px, toggleY)
-			b.WriteString(tg.style + tg.label + ansiReset)
-			addBoundedHit(hits, layout, HitRegion{
-				Kind:     HitButton,
-				Rect:     Rect{X: px, Y: toggleY, W: tw, H: 1},
-				Button:   tg.id,
-				SpanIdx:  -1,
-				Priority: hitPriorityButton,
-			})
-			px += tw + 1
-		}
+		b.WriteString(style + val + ansiReset)
+		addBoundedHit(hits, layout, HitRegion{
+			Kind:     HitButton,
+			Rect:     Rect{X: sx, Y: rowY, W: lw, H: 1},
+			Button:   tg.id,
+			SpanIdx:  -1,
+			Priority: hitPriorityButton,
+		})
 	}
 }
 

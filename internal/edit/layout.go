@@ -281,7 +281,7 @@ func ComputeLayout(cols, rows int, showListDrawer bool) Layout {
 		l.PreviewInner = Rect{X: 1, Y: upperY + 1, W: previewW - 2, H: upperH - 2}
 		const (
 			detailsH  = 6
-			settingsH = 4
+			settingsH = 5
 		)
 		switch {
 		case upperH >= detailsH+settingsH+3:

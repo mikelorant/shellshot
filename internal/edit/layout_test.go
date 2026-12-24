@@ -64,10 +64,10 @@ func TestComputeLayoutStandard120x36(t *testing.T) {
 	if l.DetailsPanel.X != l.PreviewOuter.W || l.DetailsPanel.Y != 1 || l.DetailsPanel.H != 6 || l.DetailsPanel.X+l.DetailsPanel.W != 120 {
 		t.Fatalf("DetailsPanel = %+v (previewW=%d)", l.DetailsPanel, l.PreviewOuter.W)
 	}
-	if l.SettingsPanel.X != l.PreviewOuter.W || l.SettingsPanel.Y != 7 || l.SettingsPanel.H != 4 || l.SettingsPanel.X+l.SettingsPanel.W != 120 {
+	if l.SettingsPanel.X != l.PreviewOuter.W || l.SettingsPanel.Y != 7 || l.SettingsPanel.H != 5 || l.SettingsPanel.X+l.SettingsPanel.W != 120 {
 		t.Fatalf("SettingsPanel = %+v (previewW=%d)", l.SettingsPanel, l.PreviewOuter.W)
 	}
-	if l.SpansPanel.X != l.PreviewOuter.W || l.SpansPanel.Y != 11 || l.SpansPanel.H != 11 || l.SpansPanel.X+l.SpansPanel.W != 120 {
+	if l.SpansPanel.X != l.PreviewOuter.W || l.SpansPanel.Y != 12 || l.SpansPanel.H != 10 || l.SpansPanel.X+l.SpansPanel.W != 120 {
 		t.Fatalf("SpansPanel = %+v (previewW=%d)", l.SpansPanel, l.PreviewOuter.W)
 	}
 	if l.Transport != (Rect{0, 22, 120, 1}) {

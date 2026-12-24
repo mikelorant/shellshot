@@ -69,13 +69,12 @@ func TestRenderChromeStandard120x36(t *testing.T) {
 		"Counts",
 		"3 scenes · 1 hidden",
 		"Settings",
-		"Speed",
-		"0.5×",
-		"1×",
-		"2×",
-		"4×",
-		"Loop ON ",
-		"Hidden OFF",
+		" Speed   ",
+		" 0.5×  1×  2×  4× ",
+		" Loop    ",
+		" ON  ",
+		" Hidden  ",
+		" OFF ",
 		"Spans (4)",
 		"setup",
 		"table",
@@ -562,9 +561,9 @@ func TestRenderChromeShowHiddenAndDirtySave(t *testing.T) {
 	plain := ansi.Strip(out)
 	for _, want := range []string{
 		"● Save",
-		"Hidden ON ",
-		"Loop OFF",
-		"2×",
+		" Hidden   ON  ",
+		" Loop     OFF ",
+		" 2× ",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("missing %q in dirty/show-hidden render", want)
@@ -1077,44 +1076,87 @@ func TestRenderChromeSettingsPanelFixedWidth(t *testing.T) {
 	doc := sampleDoc()
 	layout := ComputeLayout(120, 36, false)
 
-	var loopRect, hiddenRect Rect
+	innerX := layout.SettingsPanel.X + 1
+	innerY := layout.SettingsPanel.Y + 1
+	valX := innerX + 9
+	detailsValX := layout.DetailsPanel.X + 1 + 9
+	if valX != detailsValX {
+		t.Fatalf("Settings value X (%d) != Details value X (%d)", valX, detailsValX)
+	}
+	if layout.SettingsPanel.H != 5 {
+		t.Fatalf("SettingsPanel.H = %d, want 5", layout.SettingsPanel.H)
+	}
+
+	var speedRect, loopRect, hiddenRect Rect
 	for _, loop := range []bool{false, true} {
 		for _, showHidden := range []bool{false, true} {
 			st := sampleState(doc)
 			st.Loop = loop
 			st.ShowHidden = showHidden
 			out, hits := RenderChrome(layout, st)
-			plain := ansi.Strip(out)
-			if loop {
-				if !strings.Contains(plain, " Loop ON  ") {
-					t.Errorf("loop=%v showHidden=%v missing fixed-width ' Loop ON  '", loop, showHidden)
-				}
-			} else if !strings.Contains(plain, " Loop OFF ") {
-				t.Errorf("loop=%v showHidden=%v missing ' Loop OFF '", loop, showHidden)
-			}
-			if showHidden {
-				if !strings.Contains(plain, " Hidden ON  ") {
-					t.Errorf("loop=%v showHidden=%v missing fixed-width ' Hidden ON  '", loop, showHidden)
-				}
-			} else if !strings.Contains(plain, " Hidden OFF ") {
-				t.Errorf("loop=%v showHidden=%v missing ' Hidden OFF '", loop, showHidden)
+			grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+
+			speedSegs := " 0.5×  1×  2×  4× "
+			row1 := string(grid[innerY][innerX : innerX+9+len([]rune(speedSegs))])
+			if want := " Speed   " + speedSegs; row1 != want {
+				t.Errorf("loop=%v showHidden=%v row1 = %q, want %q", loop, showHidden, row1, want)
 			}
 
-			var curLoop, curHidden Rect
+			wantLoopVal := " OFF "
+			if loop {
+				wantLoopVal = " ON  "
+			}
+			row2 := string(grid[innerY+1][innerX : innerX+9+5])
+			if want := " Loop    " + wantLoopVal; row2 != want {
+				t.Errorf("loop=%v showHidden=%v row2 = %q, want %q", loop, showHidden, row2, want)
+			}
+
+			wantHiddenVal := " OFF "
+			if showHidden {
+				wantHiddenVal = " ON  "
+			}
+			row3 := string(grid[innerY+2][innerX : innerX+9+5])
+			if want := " Hidden  " + wantHiddenVal; row3 != want {
+				t.Errorf("loop=%v showHidden=%v row3 = %q, want %q", loop, showHidden, row3, want)
+			}
+
+			var curSpeed, curLoop, curHidden Rect
 			for _, hr := range hits {
-				if hr.Kind == HitButton && hr.Button == BtnLoop {
-					curLoop = hr.Rect
+				if hr.Kind != HitButton {
+					continue
 				}
-				if hr.Kind == HitButton && hr.Button == BtnShowHidden {
+				switch hr.Button {
+				case BtnSpeed:
+					curSpeed = hr.Rect
+				case BtnLoop:
+					curLoop = hr.Rect
+				case BtnShowHidden:
 					curHidden = hr.Rect
 				}
 			}
-			if curLoop.Empty() || curHidden.Empty() {
-				t.Fatalf("missing Loop/Hidden hit regions for loop=%v showHidden=%v", loop, showHidden)
+			if curSpeed.Empty() || curLoop.Empty() || curHidden.Empty() {
+				t.Fatalf("missing Speed/Loop/Hidden hit regions for loop=%v showHidden=%v", loop, showHidden)
 			}
+
+			wantSpeed := Rect{X: valX, Y: innerY, W: 18, H: 1}
+			wantLoop := Rect{X: valX, Y: innerY + 1, W: 5, H: 1}
+			wantHidden := Rect{X: valX, Y: innerY + 2, W: 5, H: 1}
+			if curSpeed != wantSpeed {
+				t.Errorf("BtnSpeed rect = %+v, want %+v", curSpeed, wantSpeed)
+			}
+			if curLoop != wantLoop {
+				t.Errorf("BtnLoop rect = %+v, want %+v", curLoop, wantLoop)
+			}
+			if curHidden != wantHidden {
+				t.Errorf("BtnShowHidden rect = %+v, want %+v", curHidden, wantHidden)
+			}
+
 			if loopRect.Empty() {
-				loopRect, hiddenRect = curLoop, curHidden
+				speedRect, loopRect, hiddenRect = curSpeed, curLoop, curHidden
 			} else {
+				if curSpeed != speedRect {
+					t.Errorf("BtnSpeed shifted for loop=%v showHidden=%v: got %+v, want %+v", loop, showHidden, curSpeed, speedRect)
+				}
 				if curLoop != loopRect {
 					t.Errorf("BtnLoop shifted for loop=%v showHidden=%v: got %+v, want %+v", loop, showHidden, curLoop, loopRect)
 				}
@@ -1123,6 +1165,51 @@ func TestRenderChromeSettingsPanelFixedWidth(t *testing.T) {
 				}
 			}
 		}
+	}
+
+	// Verify active/inactive/hover ANSI styles on Settings controls.
+	st := sampleState(doc)
+	st.Speed = 1
+	st.Loop = true
+	st.ShowHidden = true
+	out, _ := RenderChrome(layout, st)
+	if !strings.Contains(out, bgPillBlue+ansiBold+fgBlue+" 1× "+ansiReset) {
+		t.Error("expected active blue style on selected ' 1× ' speed segment")
+	}
+	if !strings.Contains(out, bgPill+fgMuted+" 2× "+ansiReset) {
+		t.Error("expected inactive pill style on unselected ' 2× ' speed segment")
+	}
+	if !strings.Contains(out, bgPillGreen+ansiBold+fgGreen+" ON  "+ansiReset) {
+		t.Error("expected green ON style on Loop toggle pill")
+	}
+	if !strings.Contains(out, bgHiddenStrong+ansiBold+fgRed+" ON  "+ansiReset) {
+		t.Error("expected red ON style on Hidden toggle pill")
+	}
+
+	st.HoverButton = BtnSpeed
+	outHoverSpeed, _ := RenderChrome(layout, st)
+	if !strings.Contains(outHoverSpeed, bgPillHover+ansiBold+fgWhite+" 1× "+ansiReset) {
+		t.Error("expected hover style on active hovered ' 1× ' speed segment")
+	}
+	st.HoverButton = BtnLoop
+	outHoverLoop, _ := RenderChrome(layout, st)
+	if !strings.Contains(outHoverLoop, bgPillHover+ansiBold+fgWhite+" ON  "+ansiReset) {
+		t.Error("expected hover style on hovered Loop pill")
+	}
+
+	// At MinStandardCols (100×30, innerW=28), segmented speed control fits with >=1-col right margin.
+	minLayout := ComputeLayout(MinStandardCols, MinStandardRows, false)
+	if minLayout.SettingsPanel.W-2 < 9+18+1 {
+		t.Fatalf("MinStandard SettingsPanel innerW=%d too narrow for 9+18+1", minLayout.SettingsPanel.W-2)
+	}
+	minOut, minHits := RenderChrome(minLayout, sampleState(doc))
+	assertHitsInBounds(t, minHits, minLayout.Cols, minLayout.Rows)
+	minGrid := renderVirtualGrid(minOut, minLayout.Cols, minLayout.Rows, ' ')
+	minInnerX := minLayout.SettingsPanel.X + 1
+	minInnerY := minLayout.SettingsPanel.Y + 1
+	minSpeed := " 0.5×  1×  2×  4× "
+	if got := string(minGrid[minInnerY][minInnerX : minInnerX+9+len([]rune(minSpeed))]); got != " Speed   "+minSpeed {
+		t.Errorf("MinStandard speed row = %q, want %q", got, " Speed   "+minSpeed)
 	}
 }
 
