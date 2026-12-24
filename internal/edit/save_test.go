@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -363,5 +364,37 @@ func TestSaveSpanEventsEmittedAfterLastSourceEvent(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Start != 0 || got[0].End != 2*time.Second || got[0].Open {
 		t.Fatalf("got spans = %+v, want single closed [0, 2s]", got)
+	}
+}
+
+func TestSaveRejectsInvalidTrimRange(t *testing.T) {
+	t.Parallel()
+	src := writeTestRecording(t, "src.shot", head.Head{Cols: 40, Rows: 10}, bin.WriterOptions{}, 0o644, func(w *bin.Writer) {
+		if err := w.Output(10*time.Second, []byte("end")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cases := []struct {
+		name string
+		trim Trim
+	}{
+		{"equal in and out", Trim{In: 5 * time.Second, Out: 5 * time.Second}},
+		{"in greater than out", Trim{In: 7 * time.Second, Out: 3 * time.Second}},
+		{"in equal to duration with unset out", Trim{In: 10 * time.Second}},
+		{"in greater than duration with unset out", Trim{In: 12 * time.Second}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			doc := &Doc{Duration: 10 * time.Second, Trim: tc.trim}
+			dst := filepath.Join(t.TempDir(), "out.shot")
+			err := Save(src, dst, doc)
+			if err == nil {
+				t.Fatalf("Save() with trim %+v succeeded, want validation error", tc.trim)
+			}
+			if !strings.Contains(err.Error(), "invalid trim range") {
+				t.Fatalf("Save() error = %v, want substring %q", err, "invalid trim range")
+			}
+		})
 	}
 }

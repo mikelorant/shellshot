@@ -456,7 +456,7 @@ func (e *Editor) HandleKey(ev InputEvent) {
 	case KeyDown:
 		e.moveSelectedSpan(1)
 	case KeyRune:
-		e.handleRune(ev.Rune)
+		e.handleRune(ev)
 	}
 }
 
@@ -514,14 +514,20 @@ func (e *Editor) handleRenamePromptKey(ev InputEvent) {
 			e.renamePrompt.Input = e.renamePrompt.Input[:len(e.renamePrompt.Input)-size]
 		}
 	case KeyRune:
+		if ev.Alt {
+			return
+		}
 		if len(e.renamePrompt.Input)+utf8.RuneLen(ev.Rune) <= event.MaxSpanName {
 			e.renamePrompt.Input += string(ev.Rune)
 		}
 	}
 }
 
-func (e *Editor) handleRune(r rune) {
-	switch r {
+func (e *Editor) handleRune(ev InputEvent) {
+	if ev.Alt {
+		return
+	}
+	switch ev.Rune {
 	case ' ':
 		e.togglePlay()
 	case ',':
@@ -997,16 +1003,48 @@ func (e *Editor) unhideActive() {
 }
 
 func (e *Editor) setTrimInAtPlayhead() {
+	effectiveOut := e.doc.Trim.EffectiveOut(e.doc.Duration)
+	if e.doc.Duration > 0 && e.playhead >= effectiveOut {
+		e.statusToast = "Trim In must be before Trim Out"
+		return
+	}
+	minGap := e.frameDuration()
+	limit := effectiveOut - minGap
+	if limit < 0 {
+		limit = 0
+	}
 	before := e.doc.Snapshot()
-	e.doc.SetTrimIn(e.playhead)
+	e.doc.SetTrimIn(clampDuration(e.playhead, 0, limit))
 	if e.hist.Commit(e.doc, "trim in", before) {
 		e.statusToast = fmt.Sprintf("Trim In set to %s", formatClock(e.doc.Trim.In))
 	}
 }
 
 func (e *Editor) setTrimOutAtPlayhead() {
+	if e.playhead >= e.doc.Duration {
+		before := e.doc.Snapshot()
+		e.doc.SetTrimOut(e.doc.Duration)
+		if e.hist.Commit(e.doc, "trim out", before) {
+			e.statusToast = fmt.Sprintf("Trim Out set to %s", formatClock(e.doc.Trim.EffectiveOut(e.doc.Duration)))
+		}
+		return
+	}
+	if e.playhead <= e.doc.Trim.In {
+		e.statusToast = "Trim Out must be after Trim In"
+		return
+	}
+	minGap := e.frameDuration()
+	lo := e.doc.Trim.In + minGap
+	t := e.playhead
+	if t < lo {
+		if lo >= e.doc.Duration {
+			t = e.doc.Duration
+		} else {
+			t = lo
+		}
+	}
 	before := e.doc.Snapshot()
-	e.doc.SetTrimOut(e.playhead)
+	e.doc.SetTrimOut(t)
 	if e.hist.Commit(e.doc, "trim out", before) {
 		e.statusToast = fmt.Sprintf("Trim Out set to %s", formatClock(e.doc.Trim.EffectiveOut(e.doc.Duration)))
 	}
@@ -1288,18 +1326,7 @@ func (e *Editor) clampSelectedSpan() {
 }
 
 func (e *Editor) hitTest(x, y int) (HitRegion, bool) {
-	var best HitRegion
-	found := false
-	for _, r := range e.hitRegions {
-		if !r.Rect.Contains(x, y) {
-			continue
-		}
-		if !found || r.Priority > best.Priority {
-			best = r
-			found = true
-		}
-	}
-	return best, found
+	return HitMap{Regions: e.hitRegions}.HitTest(x, y)
 }
 
 func resolveEditorTheme(name string) (theme.Theme, error) {
@@ -1334,6 +1361,9 @@ func defaultSizeFunc(out io.Writer) func() (int, int, CellPixels, error) {
 // Run opens opts.SrcPath, enters terminal raw mode/alt-screen/SGR 1006 mouse
 // tracking, runs the interactive editor event loop until quit or ctx
 // cancellation, and always restores terminal state on exit or panic.
+//
+// Callers supplying a blocking non-tty io.Reader must close in after Run
+// returns if they want the input reader goroutine to exit promptly.
 func Run(ctx context.Context, in io.Reader, out io.Writer, sizeFunc func() (cols, rows int, cell CellPixels, err error), opts Options) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -1373,17 +1403,19 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, sizeFunc func() (cols
 	// strict reverse order inside defer (safe even on panic).
 	_, _ = io.WriteString(out, enterAltScreen+hideCursor+enableMouse)
 	defer func() {
-		if editor.kitty != nil {
+		if editor.graphicsMode == GraphicsKitty && editor.kitty != nil {
 			_, _ = io.WriteString(out, editor.kitty.ClearAll())
 		}
 		_, _ = io.WriteString(out, disableMouse+showCursor+leaveAltScreen)
 	}()
 
 	// Single reader goroutine shared by optional capability probe and input loop.
+	// Closing rawCh on exit guarantees buffered bytes read alongside io.EOF are
+	// delivered before the loop observes closure. A blocking non-tty reader will
+	// stay parked in in.Read until the caller closes in.
 	rawCh := make(chan []byte, 16)
-	eofCh := make(chan struct{})
 	go func() {
-		defer close(eofCh)
+		defer close(rawCh)
 		buf := make([]byte, 4096)
 		for {
 			n, rerr := in.Read(buf)
@@ -1410,7 +1442,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, sizeFunc func() (cols
 	if resolved == GraphicsAuto {
 		if inFile != nil && (likelyKitty || inTmux) {
 			if _, err := io.WriteString(out, ProbeSequence(inTmux)); err == nil {
-				supported, leftover := awaitProbeResponse(runCtx, rawCh, eofCh, probeTimeout)
+				supported, leftover := awaitProbeResponse(runCtx, rawCh, probeTimeout)
 				if supported {
 					resolved = GraphicsKitty
 				} else {
@@ -1485,6 +1517,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, sizeFunc func() (cols
 			escCh = nil
 		}
 	}
+	defer stopEscTimer()
 	resetEscTimer := func() {
 		stopEscTimer()
 		if escTimer == nil {
@@ -1509,9 +1542,10 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, sizeFunc func() (cols
 		select {
 		case <-runCtx.Done():
 			return nil
-		case <-eofCh:
-			return nil
-		case chunk := <-rawCh:
+		case chunk, ok := <-rawCh:
+			if !ok {
+				return nil
+			}
 			for _, ev := range dec.Feed(chunk) {
 				dispatchEvent(editor, ev)
 			}
@@ -1571,7 +1605,7 @@ func dispatchEvent(editor *Editor, ev InputEvent) {
 	editor.HandleKey(ev)
 }
 
-func awaitProbeResponse(ctx context.Context, rawCh <-chan []byte, eofCh <-chan struct{}, timeout time.Duration) (supported bool, leftover []byte) {
+func awaitProbeResponse(ctx context.Context, rawCh <-chan []byte, timeout time.Duration) (supported bool, leftover []byte) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	var buf []byte
@@ -1579,11 +1613,12 @@ func awaitProbeResponse(ctx context.Context, rawCh <-chan []byte, eofCh <-chan s
 		select {
 		case <-ctx.Done():
 			return ParseProbeResponse(buf), nil
-		case <-eofCh:
-			return ParseProbeResponse(buf), nil
 		case <-timer.C:
 			return ParseProbeResponse(buf), nil
-		case chunk := <-rawCh:
+		case chunk, ok := <-rawCh:
+			if !ok {
+				return ParseProbeResponse(buf), nil
+			}
 			buf = append(buf, chunk...)
 			if idx := bytes.Index(buf, []byte("\x1b[?")); idx >= 0 {
 				if end := bytes.IndexByte(buf[idx:], 'c'); end >= 0 {

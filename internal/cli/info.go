@@ -267,6 +267,9 @@ func trimText(in, out, dur time.Duration) string {
 	if out > 0 && out < dur {
 		effOut = out
 	}
+	if effIn == dur && effIn > 0 && (out == 0 || out > effIn) {
+		return fmt.Sprintf("%s .. %s (kept %s)", secondsText(effIn), secondsText(effOut), secondsText(0))
+	}
 	if effIn >= effOut || (effIn == 0 && effOut == dur) {
 		return ""
 	}

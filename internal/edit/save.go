@@ -69,16 +69,20 @@ func Save(srcPath, dstPath string, doc *Doc) (err error) {
 	h := r.Head()
 	h.RequiredFeatures &^= head.FeatureBlockDictionaries
 
+	trimIn, trimOut := doc.Trim.In, doc.Trim.Out
+	if trimOut > 0 && trimIn >= trimOut {
+		return fmt.Errorf("edit: save: invalid trim range: in (%s) >= out (%s)", trimIn, trimOut)
+	}
+	if doc.Duration > 0 && trimIn >= doc.Duration {
+		return fmt.Errorf("edit: save: invalid trim range: in (%s) >= duration (%s)", trimIn, doc.Duration)
+	}
 	spansDoc := Doc{
 		Duration: doc.Duration,
 		Trim:     doc.Trim,
 		Spans:    slices.Clone(doc.Spans),
 	}
 	spansDoc.Normalize()
-	trimIn, trimOut := spansDoc.Trim.In, spansDoc.Trim.Out
-	if trimOut > 0 && trimIn >= trimOut {
-		trimIn, trimOut = 0, 0
-	}
+	trimIn, trimOut = spansDoc.Trim.In, spansDoc.Trim.Out
 	meta := head.SetTrimMeta(r.Meta(), trimIn, trimOut)
 
 	spanEvents, err := buildSpanEvents(spansDoc.Spans)
@@ -148,6 +152,9 @@ func Save(srcPath, dstPath string, doc *Doc) (err error) {
 	}
 	if err = tmp.Chmod(fi.Mode().Perm()); err != nil {
 		return fmt.Errorf("edit: save: chmod %s: %w", dstPath, err)
+	}
+	if err = tmp.Sync(); err != nil {
+		return fmt.Errorf("edit: save: sync temp: %w", err)
 	}
 	if err = tmp.Close(); err != nil {
 		return fmt.Errorf("edit: save: close temp: %w", err)

@@ -655,8 +655,8 @@ func renderActionStrip(b *strings.Builder, layout Layout, st ViewState, trimIn, 
 	moveTo(b, strip.X, strip.Y)
 	b.WriteString(strings.Repeat(" ", strip.W))
 
-	hideLabel := "[H] Hide sel"
-	unhideLabel := "[U] Unhide"
+	hideLabel := "[h] Hide sel"
+	unhideLabel := "[u] Unhide"
 	hideW := ansi.StringWidth(hideLabel)
 	unhideW := ansi.StringWidth(unhideLabel)
 

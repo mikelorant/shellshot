@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -282,7 +283,7 @@ func TestEditorMouseDragSelectButtonsAndWheelZoom(t *testing.T) {
 		t.Fatal("expected selection active after track drag")
 	}
 
-	// Click [H] Hide sel button.
+	// Click [h] Hide sel button.
 	_ = ed.Render()
 	hideBtn := findHit(t, ed, func(r HitRegion) bool { return r.Kind == HitButton && r.Button == BtnHideSel })
 	ed.HandleMouse(MouseEvent{X: hideBtn.Rect.X, Y: hideBtn.Rect.Y, Button: MouseButtonLeft, Action: MousePress})
@@ -400,6 +401,9 @@ func TestEditorRunTerminalLifecycle(t *testing.T) {
 			t.Errorf("Run output missing terminal lifecycle sequence %q", seq)
 		}
 	}
+	if strings.Contains(got, "\x1b_G") {
+		t.Errorf("Run in text mode emitted Kitty graphics sequence")
+	}
 }
 
 func TestEditorRenderWorkerIntegration(t *testing.T) {
@@ -422,5 +426,136 @@ func TestEditorRenderWorkerIntegration(t *testing.T) {
 	frame := ed.Render()
 	if !strings.Contains(frame, "\x1b_G") {
 		t.Fatal("expected Kitty APC sequence after worker result")
+	}
+}
+
+func TestEditorTrimAtPlayheadEnforcesNonEmptyGap(t *testing.T) {
+	t.Parallel()
+	ed, _ := newTestEditor(t, Options{FPS: 10}) // frameDuration = 100ms
+
+	// Set Trim.In=2s, Trim.Out=5s.
+	ed.setPlayhead(2*time.Second, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '['})
+	ed.setPlayhead(5*time.Second, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ']'})
+
+	// Attempt Trim.In at or past Trim.Out -> rejected without mutating Trim.
+	ed.setPlayhead(5*time.Second, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '['})
+	if ed.Doc().Trim.In != 2*time.Second || ed.Doc().Trim.Out != 5*time.Second {
+		t.Fatalf("Trim mutated on '[' at Trim.Out: got %+v, want {2s 5s}", ed.Doc().Trim)
+	}
+
+	// Attempt Trim.In inside minGap of Trim.Out -> clamped to Trim.Out - 100ms.
+	ed.setPlayhead(4950*time.Millisecond, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '['})
+	if want := 4900 * time.Millisecond; ed.Doc().Trim.In != want {
+		t.Fatalf("Trim.In = %v, want %v", ed.Doc().Trim.In, want)
+	}
+
+	// Attempt Trim.Out at or before Trim.In -> rejected without mutating Trim.
+	ed.setPlayhead(4900*time.Millisecond, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ']'})
+	if ed.Doc().Trim.Out != 5*time.Second {
+		t.Fatalf("Trim.Out mutated on ']' at Trim.In: got %v, want 5s", ed.Doc().Trim.Out)
+	}
+	ed.setPlayhead(1*time.Second, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ']'})
+	if ed.Doc().Trim.Out != 5*time.Second {
+		t.Fatalf("Trim.Out mutated on ']' before Trim.In: got %v, want 5s", ed.Doc().Trim.Out)
+	}
+
+	// Attempt Trim.Out inside minGap of Trim.In -> clamped to Trim.In + 100ms.
+	ed.setPlayhead(4950*time.Millisecond, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ']'})
+	if want := 5 * time.Second; ed.Doc().Trim.Out != want {
+		t.Fatalf("Trim.Out = %v, want %v", ed.Doc().Trim.Out, want)
+	}
+
+	// Trim.Out at recording duration clears Out to 0.
+	ed.setPlayhead(ed.Doc().Duration, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: ']'})
+	if ed.Doc().Trim.Out != 0 {
+		t.Fatalf("Trim.Out at duration = %v, want 0", ed.Doc().Trim.Out)
+	}
+}
+
+func TestEditorAltKeyIgnored(t *testing.T) {
+	t.Parallel()
+	ed, _ := newTestEditor(t, Options{FPS: 10})
+
+	// Alt+q / Alt+? / Alt+[ must not trigger global shortcuts.
+	ed.setPlayhead(2*time.Second, false)
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'q', Alt: true})
+	if ed.QuitRequested() || ed.QuitPromptOpen() {
+		t.Fatal("Alt+q triggered quit")
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '?', Alt: true})
+	if ed.HelpOpen() {
+		t.Fatal("Alt+? opened help")
+	}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: '[', Alt: true})
+	if ed.Doc().Trim.In != 0 {
+		t.Fatalf("Alt+[ mutated Trim.In to %v", ed.Doc().Trim.In)
+	}
+
+	// Alt+rune inside rename prompt must not insert into Input.
+	ed.renamePrompt = RenamePrompt{Active: true, Input: "ab"}
+	ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'x', Alt: true})
+	if ed.renamePrompt.Input != "ab" {
+		t.Fatalf("Alt+x inserted into rename prompt: got %q, want %q", ed.renamePrompt.Input, "ab")
+	}
+}
+
+func TestEditorHitTestMatchesHitMapTieBreaker(t *testing.T) {
+	t.Parallel()
+	ed, _ := newTestEditor(t, Options{FPS: 10})
+
+	first := HitRegion{Kind: HitTrack, Rect: Rect{X: 1, Y: 1, W: 5, H: 1}, Priority: 5}
+	second := HitRegion{Kind: HitPlayhead, Rect: Rect{X: 1, Y: 1, W: 5, H: 1}, Priority: 5}
+	ed.hitRegions = []HitRegion{first, second}
+
+	got, ok := ed.hitTest(2, 1)
+	want, wantOK := HitMap{Regions: ed.hitRegions}.HitTest(2, 1)
+	if ok != wantOK || got != want {
+		t.Fatalf("Editor.hitTest = (%+v, %v), want HitMap.HitTest (%+v, %v)", got, ok, want, wantOK)
+	}
+	if got.Kind != HitPlayhead {
+		t.Fatalf("expected last-drawn tie-breaker HitPlayhead, got %v", got.Kind)
+	}
+}
+
+type bytesWithEOFReader struct {
+	data []byte
+	done bool
+}
+
+func (r *bytesWithEOFReader) Read(p []byte) (int, error) {
+	if r.done {
+		return 0, io.EOF
+	}
+	r.done = true
+	n := copy(p, r.data)
+	return n, io.EOF
+}
+
+func TestEditorRunProcessesFinalBytesWithEOF(t *testing.T) {
+	t.Parallel()
+	src := mustWriteEditorFixture(t)
+	var out bytes.Buffer
+	in := &bytesWithEOFReader{data: []byte("?")}
+
+	err := Run(context.Background(), in, &out, func() (int, int, CellPixels, error) {
+		return 100, 30, CellPixels{W: 9, H: 18}, nil
+	}, Options{
+		SrcPath:  src,
+		Graphics: GraphicsText,
+		FPS:      10,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !strings.Contains(out.String(), "Keyboard Shortcuts") {
+		t.Fatal("final byte '?' delivered alongside io.EOF was not processed before Run exited")
 	}
 }

@@ -44,8 +44,8 @@ func runEdit(cmd *cobra.Command, path string, f editFlags) error {
 	if err != nil {
 		return fmt.Errorf("edit: %w", err)
 	}
-	if f.fps <= 0 {
-		return fmt.Errorf("edit: --fps must be > 0, got %d", f.fps)
+	if err := validateFPS(f.fps); err != nil {
+		return fmt.Errorf("edit: %w", err)
 	}
 	info, err := os.Stat(path)
 	if err != nil {

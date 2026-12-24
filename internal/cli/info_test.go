@@ -411,6 +411,21 @@ func TestInfoReportsTrimMeta(t *testing.T) {
 			wantLine: "trim          0.0s .. 1.2s (kept 1.2s)\n",
 		},
 		{
+			name:     "in at duration with unset out",
+			meta:     head.SetTrimMeta(nil, 2*time.Second, 0),
+			wantLine: "trim          2.0s .. 2.0s (kept 0.0s)\n",
+		},
+		{
+			name:     "in at duration with out past duration",
+			meta:     head.SetTrimMeta(nil, 2*time.Second, 3*time.Second),
+			wantLine: "trim          2.0s .. 2.0s (kept 0.0s)\n",
+		},
+		{
+			name:     "in equals out at duration ignored",
+			meta:     head.SetTrimMeta(nil, 2*time.Second, 2*time.Second),
+			wantLine: "",
+		},
+		{
 			name:     "malformed ignored",
 			meta:     map[string]string{head.MetaTrimInKey: "bad", head.MetaTrimOutKey: "-1"},
 			wantLine: "",

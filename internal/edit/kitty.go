@@ -251,7 +251,7 @@ func EnvHintsKitty(getenv func(string) string) (likelyKitty bool, inTmux bool) {
 	}
 
 	switch strings.ToLower(getenv("TERM_PROGRAM")) {
-	case "kitty", "ghostty", "wezterm", "iterm.app":
+	case "kitty", "ghostty", "wezterm":
 		likelyKitty = true
 	}
 	return likelyKitty, inTmux

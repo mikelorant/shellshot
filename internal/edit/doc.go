@@ -161,21 +161,26 @@ func (d *Doc) Restore(s State) {
 	d.Spans = slices.Clone(s.Spans)
 }
 
-// SetTrimIn sets the dedicated Trim.In bound, clamped to [0, effectiveOut].
-// It does not mutate user SpanHidden spans.
+// SetTrimIn sets the dedicated Trim.In bound, clamped to [0, effectiveOut-1] so
+// a non-empty trim window is always preserved. It does not mutate user
+// SpanHidden spans.
 func (d *Doc) SetTrimIn(t time.Duration) {
 	if d.Duration <= 0 {
 		d.Trim = Trim{}
 		return
 	}
 	d.normalizeTrim()
-	limit := d.Trim.EffectiveOut(d.Duration)
+	limit := d.Trim.EffectiveOut(d.Duration) - 1
+	if limit < 0 {
+		limit = 0
+	}
 	d.Trim.In = clampDuration(t, 0, limit)
 }
 
 // SetTrimOut sets the dedicated Trim.Out bound. Values >= Duration clear Out
-// (0 means untrimmed end); negative values clamp to Trim.In (or 0 when In == 0).
-// It does not mutate user SpanHidden spans.
+// (0 means untrimmed end); values <= 0 clear Out when Trim.In is 0 and
+// otherwise clamp to Trim.In+1 so a non-empty trim window is preserved. It does
+// not mutate user SpanHidden spans.
 func (d *Doc) SetTrimOut(t time.Duration) {
 	if d.Duration <= 0 {
 		d.Trim = Trim{}
@@ -186,8 +191,17 @@ func (d *Doc) SetTrimOut(t time.Duration) {
 		d.Trim.Out = 0
 		return
 	}
-	if t < d.Trim.In {
-		t = d.Trim.In
+	if t <= 0 && d.Trim.In == 0 {
+		d.Trim.Out = 0
+		return
+	}
+	lo := d.Trim.In + 1
+	if lo >= d.Duration {
+		d.Trim.Out = 0
+		return
+	}
+	if t < lo {
+		t = lo
 	}
 	d.Trim.Out = t
 }

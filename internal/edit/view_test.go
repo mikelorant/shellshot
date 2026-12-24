@@ -69,8 +69,8 @@ func TestRenderChromeStandard120x36(t *testing.T) {
 		"[⏸ Pause]",
 		"[1x]",
 		"[↻ Loop]",
-		"[H] Hide sel",
-		"[U] Unhide",
+		"[h] Hide sel",
+		"[u] Unhide",
 		"Timeline (zoom 1.0x",
 	} {
 		if !strings.Contains(plain, want) {

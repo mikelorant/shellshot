@@ -369,7 +369,7 @@ func TestEnvHintsKitty(t *testing.T) {
 		{"term program ghostty", map[string]string{"TERM_PROGRAM": "ghostty"}, true, false},
 		{"term program wezterm", map[string]string{"TERM_PROGRAM": "WezTerm"}, true, false},
 		{"term program kitty", map[string]string{"TERM_PROGRAM": "kitty"}, true, false},
-		{"term program iterm", map[string]string{"TERM_PROGRAM": "iTerm.app"}, true, false},
+		{"term program iterm", map[string]string{"TERM_PROGRAM": "iTerm.app"}, false, false},
 		{"tmux only", map[string]string{"TMUX": "/tmp/tmux-1000/default,123,0"}, false, true},
 		{"kitty in tmux", map[string]string{"KITTY_WINDOW_ID": "2", "TMUX": "1"}, true, true},
 	}

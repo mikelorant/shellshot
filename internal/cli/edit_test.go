@@ -59,6 +59,11 @@ func TestEditCmdFlagValidation(t *testing.T) {
 			want: "--fps",
 		},
 		{
+			name: "fps above max",
+			args: []string{"edit", "--fps", "1001", tmp},
+			want: "between 1 and 1000",
+		},
+		{
 			name: "missing file",
 			args: []string{"edit", filepath.Join(t.TempDir(), "does-not-exist.shot")},
 			want: "does-not-exist.shot",
