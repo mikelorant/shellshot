@@ -12,6 +12,7 @@ import (
 
 	"github.com/mikelorant/shellshot/internal/export/spanplan"
 	"github.com/mikelorant/shellshot/internal/recording/bin/event"
+	"github.com/mikelorant/shellshot/internal/recording/bin/head"
 	"github.com/mikelorant/shellshot/internal/recording/spans"
 )
 
@@ -20,8 +21,8 @@ import (
 // time.Duration and bin.Event.At), strictly separate from SpanHidden spans.
 // A key is omitted when its bound is unset (0).
 const (
-	MetaTrimInKey  = "shellshot.trim_in_ns"
-	MetaTrimOutKey = "shellshot.trim_out_ns"
+	MetaTrimInKey  = head.MetaTrimInKey
+	MetaTrimOutKey = head.MetaTrimOutKey
 )
 
 var (
