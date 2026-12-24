@@ -1452,15 +1452,15 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 			if rowsPerItem == 2 && rowY+1 < innerY+listH {
 				spanRows = 2
 
-				// Line 1: ▍ [BADGE] 01 · name               ●
+				// Line 1: ▍ [BADGE] 01 · name               ▼
 				drawIndent(rowY, false)
 				moveTo(b, cardX, rowY)
 
 				rightBadge := ""
 				rightStyle := cardBg + fgMuted
 				if inPlayhead {
-					rightBadge = "● "
-					rightStyle = cardBg + fgWhite
+					rightBadge = "▼ "
+					rightStyle = cardBg + ansiBold + fgWhite
 				}
 				rightW := ansi.StringWidth(rightBadge)
 

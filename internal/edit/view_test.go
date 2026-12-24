@@ -1860,7 +1860,7 @@ func TestRenderSpansPanelEndDotOnTrailingSpan(t *testing.T) {
 	st.Playhead = dur
 	_, _, _, _, spans := docSnapshot(doc)
 
-	// Height 12 forces 2-row cards where inPlayhead renders the white "● " dot.
+	// Height 12 forces 2-row cards where inPlayhead renders the white "▼ " arrow.
 	layout := Layout{SpansPanel: Rect{X: 0, Y: 0, W: 38, H: 12}, Cols: 38, Rows: 12}
 	var b strings.Builder
 	var hits HitMap
@@ -1886,14 +1886,14 @@ func TestRenderSpansPanelEndDotOnTrailingSpan(t *testing.T) {
 	if !strings.Contains(b.String(), bgCardActive+fgBlue+"▌") {
 		t.Fatalf("expected selected intro card to use bgCardActive highlight")
 	}
-	if !strings.Contains(tailRow, "● ") {
-		t.Fatalf("expected trailing span ending at dur to show playhead dot when Playhead==dur, got %q", tailRow)
+	if !strings.Contains(tailRow, "▼ ") {
+		t.Fatalf("expected trailing span ending at dur to show playhead arrow when Playhead==dur, got %q", tailRow)
 	}
 	if strings.Contains(tailRow, "● ACTIVE") || strings.Contains(tailRow, "SELECTED") {
 		t.Fatalf("unselected trailing span must not show ACTIVE or SELECTED badge, got %q", tailRow)
 	}
-	if !strings.Contains(b.String(), fgWhite+"● ") {
-		t.Fatalf("expected white playhead dot on trailing span ending at dur")
+	if !strings.Contains(b.String(), ansiBold+fgWhite+"▼ ") {
+		t.Fatalf("expected bold white playhead arrow on trailing span ending at dur")
 	}
 }
 
@@ -1927,23 +1927,23 @@ func TestRenderSpansPanelSelectedHighlightAndPlayheadDot(t *testing.T) {
 		wantOtherSeq string
 	}{
 		{
-			name:         "selected scene with playhead dot",
+			name:         "selected scene with playhead arrow",
 			selIdx:       0,
 			playhead:     2 * time.Second,
 			selName:      "intro",
 			otherName:    "secret",
 			wantSelSeq:   bgCardActive + fgBlue + "▌",
-			wantDotSeq:   bgCardActive + fgWhite + "● ",
+			wantDotSeq:   bgCardActive + ansiBold + fgWhite + "▼ ",
 			wantOtherSeq: bgHidden + fgRed + "▍",
 		},
 		{
-			name:         "selected hidden with playhead dot",
+			name:         "selected hidden with playhead arrow",
 			selIdx:       1,
 			playhead:     7 * time.Second,
 			selName:      "secret",
 			otherName:    "intro",
 			wantSelSeq:   bgHiddenStrong + fgRed + "▌",
-			wantDotSeq:   bgHiddenStrong + fgWhite + "● ",
+			wantDotSeq:   bgHiddenStrong + ansiBold + fgWhite + "▼ ",
 			wantOtherSeq: bgCard + fgBlue + "▍",
 		},
 	}
@@ -1967,11 +1967,11 @@ func TestRenderSpansPanelSelectedHighlightAndPlayheadDot(t *testing.T) {
 				t.Fatalf("spans panel must not render ACTIVE or SELECTED text, got %q", plain)
 			}
 			selRow := findRow(grid, tc.selName)
-			if !strings.Contains(selRow, "▌") || !strings.Contains(selRow, "● ") {
-				t.Fatalf("expected selected in-playhead row to show ▌ and ●, got %q", selRow)
+			if !strings.Contains(selRow, "▌") || !strings.Contains(selRow, "▼ ") {
+				t.Fatalf("expected selected in-playhead row to show ▌ and ▼, got %q", selRow)
 			}
 			if !strings.Contains(out, tc.wantSelSeq) || !strings.Contains(out, tc.wantDotSeq) {
-				t.Fatalf("missing expected selected highlight/dot escape sequence")
+				t.Fatalf("missing expected selected highlight/arrow escape sequence")
 			}
 			otherRow := findRow(grid, tc.otherName)
 			if !strings.Contains(otherRow, "▍") || !strings.Contains(out, tc.wantOtherSeq) {
