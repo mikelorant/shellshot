@@ -968,7 +968,7 @@ func renderTrack(
 		grabEnd := min(track.X+track.W-1, playCol+1)
 		addBoundedHit(hits, layout, HitRegion{
 			Kind:     HitPlayhead,
-			Rect:     Rect{X: grabX, Y: track.Y, W: grabEnd - grabX + 1, H: track.H},
+			Rect:     Rect{X: grabX, Y: track.Y, W: grabEnd - grabX + 1, H: 1}, // cap row only so track body (even ┃) selects
 			SpanIdx:  -1,
 			Priority: hitPriorityPlayhead,
 		})

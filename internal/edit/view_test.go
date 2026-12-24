@@ -1306,3 +1306,60 @@ func TestRenderAddSceneButtonPromptAndHelp(t *testing.T) {
 		t.Errorf("help modal missing %q", "a add scene")
 	}
 }
+
+func TestRenderChromePlayheadCapHitOnlyTopRow(t *testing.T) {
+	doc := sampleDoc()
+	doc.Spans = nil
+	layout := ComputeLayout(120, 36, false)
+	track := layout.Track
+	if track.H < 4 {
+		t.Fatalf("expected track.H >= 4 for cap row, got %d", track.H)
+	}
+
+	st := sampleState(doc)
+	st.Playhead = doc.Duration / 2
+	out, hits := RenderChrome(layout, st)
+	playCol := TimeToCol(st.Playhead, track, 0, doc.Duration)
+
+	wantGrabX := max(track.X, playCol-1)
+	wantGrabEnd := min(track.X+track.W-1, playCol+1)
+	wantRect := Rect{X: wantGrabX, Y: track.Y, W: wantGrabEnd - wantGrabX + 1, H: 1}
+
+	var playHit HitRegion
+	found := false
+	for _, hr := range hits {
+		if hr.Kind == HitPlayhead {
+			playHit = hr
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("missing HitPlayhead region")
+	}
+	if playHit.Rect != wantRect {
+		t.Fatalf("HitPlayhead rect = %+v, want %+v", playHit.Rect, wantRect)
+	}
+
+	hm := HitMap{Regions: hits}
+	for x := wantGrabX; x <= wantGrabEnd; x++ {
+		if hr, ok := hm.HitTest(x, track.Y); !ok || hr.Kind != HitPlayhead {
+			t.Errorf("top cap row (%d,%d) hit = %+v ok=%v, want HitPlayhead", x, track.Y, hr, ok)
+		}
+		for y := track.Y + 1; y < track.Y+track.H; y++ {
+			if hr, ok := hm.HitTest(x, y); !ok || hr.Kind != HitTrack {
+				t.Errorf("lower track row (%d,%d) hit = %+v ok=%v, want HitTrack", x, y, hr, ok)
+			}
+		}
+	}
+
+	grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+	if got := grid[track.Y][playCol]; got != '▼' {
+		t.Errorf("cap glyph at (%d,%d) = %q, want '▼'", playCol, track.Y, got)
+	}
+	for y := track.Y + 1; y < track.Y+track.H; y++ {
+		if got := grid[y][playCol]; got != '┃' {
+			t.Errorf("playhead line glyph at (%d,%d) = %q, want '┃'", playCol, y, got)
+		}
+	}
+}

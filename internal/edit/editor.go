@@ -789,9 +789,17 @@ func (e *Editor) handleMousePress(ev MouseEvent) {
 		e.playing = false
 		e.drag.Begin(DragTrimOut, ev, e.doc.Trim.EffectiveOut(e.doc.Duration), e.doc, "trim out")
 	case HitPlayhead:
+		if ev.Shift {
+			e.beginShiftSelect(ev)
+			return
+		}
 		e.playing = false
 		e.drag.Begin(DragPlayhead, ev, e.playhead, nil, "")
 	case HitRuler:
+		if ev.Shift {
+			e.beginShiftSelect(ev)
+			return
+		}
 		e.playing = false
 		t := ColToTime(ev.X, e.layout.Track, e.viewStart, e.viewEnd)
 		e.setPlayhead(t, false)
@@ -799,6 +807,10 @@ func (e *Editor) handleMousePress(ev MouseEvent) {
 	case HitSpanHidden, HitSpanScene:
 		e.selectSpanClick(hit.SpanIdx)
 	case HitTrack:
+		if ev.Shift {
+			e.beginShiftSelect(ev)
+			return
+		}
 		e.playing = false
 		anchor := ColToTime(ev.X, e.layout.Track, e.viewStart, e.viewEnd)
 		e.markActive = false
@@ -819,6 +831,14 @@ func (e *Editor) handleMousePress(ev MouseEvent) {
 		e.lastViewportClick = now
 		e.togglePlay()
 	}
+}
+
+func (e *Editor) beginShiftSelect(ev MouseEvent) {
+	t := ColToTime(ev.X, e.layout.Track, e.viewStart, e.viewEnd)
+	e.playing = false
+	e.markActive = false
+	e.sel = Selection{HasSel: true, SelStart: e.playhead, SelEnd: t}
+	e.drag.Begin(DragSelect, ev, e.playhead, nil, "")
 }
 
 func (e *Editor) handleMouseDrag(ev MouseEvent) {

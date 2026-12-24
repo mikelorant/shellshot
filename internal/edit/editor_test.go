@@ -985,3 +985,127 @@ func TestEditorAddSceneFlow(t *testing.T) {
 		t.Fatalf("expected Undo to restore 1 clean span, spans=%d dirty=%v", len(ed.doc.Spans), ed.doc.Dirty())
 	}
 }
+
+func TestEditorPlayheadCapScrubAndShiftSelect(t *testing.T) {
+	t.Parallel()
+	ed, _ := newTestEditor(t, Options{FPS: 10})
+	ed.doc.Spans = nil
+	ed.doc.Normalize()
+
+	track := ed.Layout().Track
+	ruler := ed.Layout().Ruler
+	if track.H < 4 {
+		t.Fatalf("expected track.H >= 4, got %d", track.H)
+	}
+
+	basePlayhead := ed.doc.Duration / 2
+	ed.setPlayhead(basePlayhead, false)
+	_ = ed.Render()
+	playCol := TimeToCol(ed.playhead, track, ed.viewStart, ed.viewEnd)
+	anchorTime := ColToTime(playCol, track, ed.viewStart, ed.viewEnd)
+
+	// Dragging on the playhead column below the top cap starts DragSelect, not DragPlayhead.
+	dragEndX := track.X + (track.W*3)/4
+	dragEndTime := ColToTime(dragEndX, track, ed.viewStart, ed.viewEnd)
+	ed.HandleMouse(MouseEvent{X: playCol, Y: track.Y + 1, Button: MouseButtonLeft, Action: MousePress})
+	if ed.drag.Kind != DragSelect {
+		t.Fatalf("press at (%d,%d) started drag %v, want DragSelect", playCol, track.Y+1, ed.drag.Kind)
+	}
+	ed.HandleMouse(MouseEvent{X: dragEndX, Y: track.Y + 1, Button: MouseButtonLeft, Action: MouseDrag})
+	ed.HandleMouse(MouseEvent{X: dragEndX, Y: track.Y + 1, Button: MouseButtonLeft, Action: MouseRelease})
+	if ed.playhead != basePlayhead {
+		t.Fatalf("playhead moved to %v after dragging track body on ┃, want %v", ed.playhead, basePlayhead)
+	}
+	if !ed.Selection().HasSel || ed.Selection().SelStart != anchorTime || ed.Selection().SelEnd != dragEndTime {
+		t.Fatalf("selection after dragging on ┃ = %+v, want [%v, %v]", ed.Selection(), anchorTime, dragEndTime)
+	}
+
+	// Regular press/drag on top ▼ cap row still scrubs (DragPlayhead).
+	ed.sel = Selection{}
+	scrubX := track.X + track.W/3
+	scrubTime := ColToTime(scrubX, track, ed.viewStart, ed.viewEnd)
+	ed.HandleMouse(MouseEvent{X: playCol, Y: track.Y, Button: MouseButtonLeft, Action: MousePress})
+	if ed.drag.Kind != DragPlayhead {
+		t.Fatalf("press on cap (%d,%d) started drag %v, want DragPlayhead", playCol, track.Y, ed.drag.Kind)
+	}
+	ed.HandleMouse(MouseEvent{X: scrubX, Y: track.Y, Button: MouseButtonLeft, Action: MouseDrag})
+	ed.HandleMouse(MouseEvent{X: scrubX, Y: track.Y, Button: MouseButtonLeft, Action: MouseRelease})
+	if ed.Selection().HasSel {
+		t.Fatalf("expected no selection after scrubbing cap, got %+v", ed.Selection())
+	}
+	if ed.playhead != scrubTime {
+		t.Fatalf("playhead after cap scrub = %v, want %v", ed.playhead, scrubTime)
+	}
+
+	// Regular press/drag on HitRuler still scrubs (DragPlayhead).
+	rulerScrubX := track.X + track.W/4
+	rulerScrubTime := ColToTime(rulerScrubX, track, ed.viewStart, ed.viewEnd)
+	ed.HandleMouse(MouseEvent{X: rulerScrubX, Y: ruler.Y, Button: MouseButtonLeft, Action: MousePress})
+	if ed.drag.Kind != DragPlayhead {
+		t.Fatalf("press on ruler started drag %v, want DragPlayhead", ed.drag.Kind)
+	}
+	ed.HandleMouse(MouseEvent{X: rulerScrubX, Y: ruler.Y, Button: MouseButtonLeft, Action: MouseRelease})
+	if ed.playhead != rulerScrubTime {
+		t.Fatalf("playhead after ruler click = %v, want %v", ed.playhead, rulerScrubTime)
+	}
+
+	// Shift+click on HitTrack selects [playhead, clickTime] and drags from playhead.
+	ed.setPlayhead(basePlayhead, false)
+	ed.markActive = true
+	ed.playing = true
+	_ = ed.Render()
+	shiftX := track.X + (track.W*3)/4
+	shiftTime := ColToTime(shiftX, track, ed.viewStart, ed.viewEnd)
+	shiftDragX := track.X + (track.W*4)/5
+	shiftDragTime := ColToTime(shiftDragX, track, ed.viewStart, ed.viewEnd)
+	ed.HandleMouse(MouseEvent{X: shiftX, Y: track.Y + 1, Button: MouseButtonLeft, Action: MousePress, Shift: true})
+	if ed.playing || ed.markActive {
+		t.Fatalf("expected playing=false markActive=false after Shift+click, got playing=%v markActive=%v", ed.playing, ed.markActive)
+	}
+	if ed.drag.Kind != DragSelect || ed.drag.Anchor != basePlayhead {
+		t.Fatalf("drag after Shift+click = {Kind:%v Anchor:%v}, want {DragSelect %v}", ed.drag.Kind, ed.drag.Anchor, basePlayhead)
+	}
+	if !ed.Selection().HasSel || ed.Selection().SelStart != basePlayhead || ed.Selection().SelEnd != shiftTime {
+		t.Fatalf("sel after Shift+click on track = %+v, want [%v, %v]", ed.Selection(), basePlayhead, shiftTime)
+	}
+	ed.HandleMouse(MouseEvent{X: shiftDragX, Y: track.Y + 1, Button: MouseButtonLeft, Action: MouseDrag, Shift: true})
+	ed.HandleMouse(MouseEvent{X: shiftDragX, Y: track.Y + 1, Button: MouseButtonLeft, Action: MouseRelease, Shift: true})
+	if ed.Selection().SelStart != basePlayhead || ed.Selection().SelEnd != shiftDragTime {
+		t.Fatalf("sel after Shift+drag on track = %+v, want [%v, %v]", ed.Selection(), basePlayhead, shiftDragTime)
+	}
+	if ed.playhead != basePlayhead {
+		t.Fatalf("playhead changed after Shift+click on track: got %v, want %v", ed.playhead, basePlayhead)
+	}
+
+	// Shift+click on HitRuler selects [playhead, clickTime] and drags from playhead.
+	rulerShiftX := track.X + track.W/5
+	rulerShiftTime := ColToTime(rulerShiftX, track, ed.viewStart, ed.viewEnd)
+	ed.HandleMouse(MouseEvent{X: rulerShiftX, Y: ruler.Y, Button: MouseButtonLeft, Action: MousePress, Shift: true})
+	if ed.drag.Kind != DragSelect || ed.drag.Anchor != basePlayhead {
+		t.Fatalf("drag after Shift+click on ruler = {Kind:%v Anchor:%v}, want {DragSelect %v}", ed.drag.Kind, ed.drag.Anchor, basePlayhead)
+	}
+	if !ed.Selection().HasSel || ed.Selection().SelStart != basePlayhead || ed.Selection().SelEnd != rulerShiftTime {
+		t.Fatalf("sel after Shift+click on ruler = %+v, want [%v, %v]", ed.Selection(), basePlayhead, rulerShiftTime)
+	}
+	ed.HandleMouse(MouseEvent{X: rulerShiftX, Y: ruler.Y, Button: MouseButtonLeft, Action: MouseRelease, Shift: true})
+	if ed.playhead != basePlayhead {
+		t.Fatalf("playhead changed after Shift+click on ruler: got %v, want %v", ed.playhead, basePlayhead)
+	}
+
+	// Shift+click on HitPlayhead cap also starts DragSelect anchored at playhead.
+	capPlayCol := TimeToCol(ed.playhead, track, ed.viewStart, ed.viewEnd)
+	capShiftDragX := track.X + (track.W*3)/5
+	capShiftDragTime := ColToTime(capShiftDragX, track, ed.viewStart, ed.viewEnd)
+	ed.HandleMouse(MouseEvent{X: capPlayCol, Y: track.Y, Button: MouseButtonLeft, Action: MousePress, Shift: true})
+	if ed.drag.Kind != DragSelect || ed.drag.Anchor != basePlayhead {
+		t.Fatalf("drag after Shift+click on playhead cap = {Kind:%v Anchor:%v}, want {DragSelect %v}", ed.drag.Kind, ed.drag.Anchor, basePlayhead)
+	}
+	ed.HandleMouse(MouseEvent{X: capShiftDragX, Y: track.Y, Button: MouseButtonLeft, Action: MouseDrag, Shift: true})
+	ed.HandleMouse(MouseEvent{X: capShiftDragX, Y: track.Y, Button: MouseButtonLeft, Action: MouseRelease, Shift: true})
+	if ed.Selection().SelStart != basePlayhead || ed.Selection().SelEnd != capShiftDragTime {
+		t.Fatalf("sel after Shift+drag from playhead cap = %+v, want [%v, %v]", ed.Selection(), basePlayhead, capShiftDragTime)
+	}
+	if ed.playhead != basePlayhead {
+		t.Fatalf("playhead changed after Shift+click on cap: got %v, want %v", ed.playhead, basePlayhead)
+	}
+}
