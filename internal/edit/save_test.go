@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mikelorant/shellshot/internal/recording/bin"
+	"github.com/mikelorant/shellshot/internal/recording/bin/codec"
 	"github.com/mikelorant/shellshot/internal/recording/bin/event"
 	"github.com/mikelorant/shellshot/internal/recording/bin/head"
 	"github.com/mikelorant/shellshot/internal/recording/spans"
@@ -238,15 +239,106 @@ func TestSaveRoundTripPreservesNonSpanEventsAndMeta(t *testing.T) {
 	}
 }
 
-func TestSaveClearsFeatureBlockDictionaries(t *testing.T) {
+func TestSavePreservesPresetDictionary(t *testing.T) {
 	t.Parallel()
 	dict := bytes.Repeat([]byte("\x1b[0mprompt$ "), 16)
-	src := writeTestRecording(t, "dict.shot", head.Head{
+	cases := []struct {
+		name      string
+		opts      bin.WriterOptions
+		wantID    uint64
+		wantCodec codec.ID
+	}{
+		{
+			name:      "zstd",
+			opts:      bin.WriterOptions{Codec: codec.Zstd, Dict: dict, DictID: 7},
+			wantID:    7,
+			wantCodec: codec.Zstd,
+		},
+		{
+			name:      "flate",
+			opts:      bin.WriterOptions{Codec: codec.Flate, Dict: dict, DictID: 9},
+			wantID:    9,
+			wantCodec: codec.Flate,
+		},
+		{
+			name:      "none",
+			opts:      bin.WriterOptions{Uncompressed: true, Dict: dict},
+			wantID:    1,
+			wantCodec: codec.None,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			src := writeTestRecording(t, "dict.shot", head.Head{
+				Cols: 80, Rows: 24, TickNS: head.DefaultTickNS,
+			}, tc.opts, 0o644, func(w *bin.Writer) {
+				if err := w.Output(100*time.Millisecond, []byte("prompt$ ls\r\n")); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Exit(200*time.Millisecond, 0); err != nil {
+					t.Fatal(err)
+				}
+			})
+			origHead, _, _, origEvs := readAllEvents(t, src)
+			if origHead.RequiredFeatures&head.FeatureBlockDictionaries == 0 {
+				t.Fatalf("expected source fixture to have FeatureBlockDictionaries set")
+			}
+
+			doc := NewDoc(200*time.Millisecond, nil, Trim{}, nil)
+			dst := filepath.Join(t.TempDir(), "out.shot")
+			if err := Save(src, dst, doc); err != nil {
+				t.Fatalf("Save() error = %v", err)
+			}
+
+			f, err := os.Open(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			fi, err := f.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := bin.OpenAt(f, fi.Size(), bin.ReaderOptions{CopyData: true})
+			if err != nil {
+				t.Fatalf("OpenAt(%s): %v", dst, err)
+			}
+			if r.Head().RequiredFeatures&head.FeatureBlockDictionaries == 0 {
+				t.Errorf("RequiredFeatures = %#x, expected FeatureBlockDictionaries preserved", r.Head().RequiredFeatures)
+			}
+			gotID, gotCodec, gotDict, ok := r.Dict()
+			if !ok {
+				t.Fatalf("Dict() ok = false, want true")
+			}
+			if gotID != tc.wantID || gotCodec != tc.wantCodec || !bytes.Equal(gotDict, dict) {
+				t.Errorf("Dict() = (%d, %v, match=%v), want (%d, %v, true)", gotID, gotCodec, bytes.Equal(gotDict, dict), tc.wantID, tc.wantCodec)
+			}
+			var gotEvs []rawEvent
+			for {
+				ev, err := r.Next()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatalf("Next(): %v", err)
+				}
+				gotEvs = append(gotEvs, rawEvent{at: ev.At, kind: ev.Kind, data: ev.Data})
+			}
+			if !reflect.DeepEqual(gotEvs, origEvs) {
+				t.Errorf("events changed after dict save:\ngot  %+v\nwant %+v", gotEvs, origEvs)
+			}
+		})
+	}
+}
+
+func TestSaveClearsFeatureBlockDictionariesWithoutDict(t *testing.T) {
+	t.Parallel()
+	src := writeTestRecording(t, "stale-flag.shot", head.Head{
 		Cols: 80, Rows: 24, TickNS: head.DefaultTickNS,
-	}, bin.WriterOptions{
-		Dict: dict,
-	}, 0o644, func(w *bin.Writer) {
-		if err := w.Output(100*time.Millisecond, []byte("prompt$ ls\r\n")); err != nil {
+		RequiredFeatures: head.FeatureBlockDictionaries,
+	}, bin.WriterOptions{}, 0o644, func(w *bin.Writer) {
+		if err := w.Output(100*time.Millisecond, []byte("hello\r\n")); err != nil {
 			t.Fatal(err)
 		}
 		if err := w.Exit(200*time.Millisecond, 0); err != nil {
@@ -268,7 +360,7 @@ func TestSaveClearsFeatureBlockDictionaries(t *testing.T) {
 		t.Errorf("RequiredFeatures = %#x, expected FeatureBlockDictionaries cleared", gotHead.RequiredFeatures)
 	}
 	if !reflect.DeepEqual(gotEvs, origEvs) {
-		t.Errorf("events changed after dict rewrite:\ngot  %+v\nwant %+v", gotEvs, origEvs)
+		t.Errorf("events changed after rewrite:\ngot  %+v\nwant %+v", gotEvs, origEvs)
 	}
 }
 

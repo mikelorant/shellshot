@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mikelorant/shellshot/internal/recording/bin"
+	"github.com/mikelorant/shellshot/internal/recording/bin/codec"
 	"github.com/mikelorant/shellshot/internal/recording/bin/event"
 	"github.com/mikelorant/shellshot/internal/recording/bin/head"
 )
@@ -27,8 +28,10 @@ type spanEvent struct {
 // All non-SPAN events (OUT, IN, RESIZE, MARK, EXIT, and unknown ancillary
 // kinds) are copied verbatim with CoalesceTicks disabled, preserving exact
 // timestamps. All unrelated meta keys and the theme chunk are preserved.
-// head.FeatureBlockDictionaries is cleared from RequiredFeatures because
-// bin.Reader does not export preset DICT chunks.
+// When the source recording carries a preset DICT chunk, its dictionary, ID,
+// and codec are preserved (if multiple exist, the lowest-ID entry is kept
+// because bin.Writer emits a single DICT chunk). head.FeatureBlockDictionaries
+// is cleared from RequiredFeatures only when no dictionary is written.
 //
 // Writes are atomic via a temporary file in filepath.Dir(dstPath), preserving
 // the source file's permission mode. When srcPath and dstPath refer to the
@@ -67,7 +70,18 @@ func Save(srcPath, dstPath string, doc *Doc) (err error) {
 	}
 
 	h := r.Head()
-	h.RequiredFeatures &^= head.FeatureBlockDictionaries
+	wo := bin.WriterOptions{
+		Theme:         r.Theme(),
+		CoalesceTicks: 0,
+	}
+	if dictID, dictCodec, dictData, ok := r.Dict(); ok {
+		wo.Dict = dictData
+		wo.DictID = dictID
+		wo.Codec = dictCodec
+		wo.Uncompressed = dictCodec == codec.None
+	} else {
+		h.RequiredFeatures &^= head.FeatureBlockDictionaries
+	}
 
 	trimIn, trimOut := doc.Trim.In, doc.Trim.Out
 	if trimOut > 0 && trimIn >= trimOut {
@@ -101,11 +115,8 @@ func Save(srcPath, dstPath string, doc *Doc) (err error) {
 		}
 	}()
 
-	w, err := bin.NewWriter(tmp, h, bin.WriterOptions{
-		Theme:         r.Theme(),
-		Meta:          meta,
-		CoalesceTicks: 0,
-	})
+	wo.Meta = meta
+	w, err := bin.NewWriter(tmp, h, wo)
 	if err != nil {
 		return fmt.Errorf("edit: save: create writer: %w", err)
 	}
