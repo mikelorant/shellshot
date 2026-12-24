@@ -171,6 +171,7 @@ Usage:
 
 Available Commands:
   completion  Generate the autocompletion script for the specified shell
+  edit        Interactively trim, hide, split, and rename spans in a recording
   export      Render a recording as an animated PNG
   help        Help about any command
   info        Show the header and statistics of a recording
@@ -232,6 +233,54 @@ Flags:
   -q, --quiet[=true|false]                do not print the summary shown on stderr after a replay that draws in place
       --show-hidden[=true|false]          play hidden spans like the rest of the recording instead of cutting them
       --speed float                       playback speed multiplier (2 plays twice as fast); when given, replaces the speed of every scene (default 1)
+```
+
+### edit
+
+Interactive terminal editor for `.shot` recordings. Trim In/Out bounds non-destructively,
+hide/unhide/split/rename spans, inspect the output activity graph and `KindMark` (`◆`) ruler
+markers, and preview frames with Kitty graphics (automatic ANSI text fallback, or opt in to
+`--graphics halfblock`).
+
+```sh
+shellshot edit demo.shot
+shellshot edit demo.shot -o trimmed.shot
+```
+
+Essential controls:
+
+| Key | Action |
+|---|---|
+| `Space` | Play / pause |
+| `[` / `]` | Set trim In / Out at playhead |
+| `{` / `}` | Clear trim In / Out |
+| `h` / `u` | Hide / unhide active span |
+| `x` | Split span at playhead |
+| `r` | Rename selected span |
+| `Ctrl+S` | Save atomically |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| Double-click preview | Open recording info overlay |
+| `?` | Toggle keyboard shortcuts help |
+
+Trim In/Out is stored in dedicated `shellshot.trim_in_ns` / `shellshot.trim_out_ns` metadata
+(separate from hidden spans, and honoured by `info`, `replay`, and `export`). Non-`SPAN` events,
+unrelated metadata, theme chunks, and preset zstd `DICT` chunks are preserved on save.
+
+```text
+Open a .shot recording in the interactive terminal editor. Edits are
+non-destructive: non-SPAN events and unrelated metadata are copied
+verbatim on atomic save (Ctrl+S). By default, saving overwrites the
+input file in place; pass -o to write elsewhere.
+
+Usage:
+  shellshot edit <file.shot> [flags]
+
+Flags:
+      --fps int             preview and playback frame rate (default 30)
+      --graphics string     preview graphics mode (auto|kitty|halfblock|text) (default "auto")
+  -h, --help[=true|false]   help for edit
+  -o, --output string       output .shot path (default: overwrite input atomically)
+      --theme string        built-in theme name (dark, light) or a theme JSON file (default: dark)
 ```
 
 ### export
