@@ -1691,25 +1691,60 @@ func renderFooter(b *strings.Builder, layout Layout, st ViewState) {
 			{"Click", "Close info", false},
 		}
 	case layout.Mode == LayoutCompact:
-		pairs = []hintPair{
-			{"Spc", "play", false},
-			{"[/]", "trim", false},
-			{"h", "hide", false},
-			{"L", "list", false},
-			{"^S", "save", false},
-			{"?", "help", false},
+		if r.W >= 75 {
+			pairs = []hintPair{
+				{"Spc", "play", false},
+				{"[/]", "trim", false},
+				{"m", "mark", false},
+				{"h", "hide", false},
+				{"a", "add", false},
+				{"d", "del", false},
+				{"L", "list", false},
+				{"^S", "save", false},
+				{"?", "help", false},
+			}
+		} else {
+			pairs = []hintPair{
+				{"Spc", "play", false},
+				{"[/]", "trim", false},
+				{"h", "hide", false},
+				{"L", "list", false},
+				{"^S", "save", false},
+				{"?", "help", false},
+			}
 		}
 	default:
-		pairs = []hintPair{
-			{"Space", "play", false},
-			{"[/]", "trim", false},
-			{"h", "hide", false},
-			{"u", "unhide", false},
-			{"x", "split", false},
-			{"^Z", "undo", !st.CanUndo},
-			{"^S", "save", false},
-			{"q", "quit", false},
-			{"?", "help", false},
+		if r.W >= 105 {
+			pairs = []hintPair{
+				{"Space", "play", false},
+				{"[/]", "trim", false},
+				{"m", "mark", false},
+				{"h", "hide", false},
+				{"u", "unhide", false},
+				{"x", "split", false},
+				{"a", "add", false},
+				{"d", "del", false},
+				{"^Z", "undo", !st.CanUndo},
+				{"^S", "save", false},
+				{"q", "quit", false},
+				{"?", "help", false},
+			}
+		} else {
+			// Omit "q quit" on narrower standard widths (e.g. 100 cols) so
+			// m/a/d and "? help" all fit without clipping.
+			pairs = []hintPair{
+				{"Space", "play", false},
+				{"[/]", "trim", false},
+				{"m", "mark", false},
+				{"h", "hide", false},
+				{"u", "unhide", false},
+				{"x", "split", false},
+				{"a", "add", false},
+				{"d", "del", false},
+				{"^Z", "undo", !st.CanUndo},
+				{"^S", "save", false},
+				{"?", "help", false},
+			}
 		}
 	}
 
@@ -1789,44 +1824,354 @@ func renderStatus(b *strings.Builder, layout Layout, st ViewState) {
 }
 
 func renderHelpModal(b *strings.Builder, layout Layout) {
-	type helpRow struct {
-		cat  string
-		body string
+	type helpEntry struct {
+		key  string
+		desc string
 	}
-	rows := []helpRow{
-		{"Playback", "Space play/pause  ,/. step  ←/→ scrub  Home/End trim"},
-		{"Trim    ", "[ / ] set in/out  { / } clear  p / n jump boundary"},
-		{"Edit    ", "h/u (un)hide x split r rename a add scene d del scene"},
-		{"Options ", "s speed  o loop  v show hidden  +/- zoom  0 reset"},
-		{"List    ", "Tab / L toggle spans  ↑/↓ or j/k select span"},
-		{"History ", "^Z undo  ^Y redo  ^S save  q quit"},
+	type helpSection struct {
+		title   string
+		entries []helpEntry
 	}
-	w := min(layout.Cols-2, 68)
-	h := min(layout.Rows-2, len(rows)+4)
-	if w < 24 || h < 6 {
+
+	sections := []helpSection{
+		{
+			title: "Playback",
+			entries: []helpEntry{
+				{"Space", "play/pause"},
+				{", / .", "step 1 frame"},
+				{"← / →", "scrub 250ms"},
+				{"Shift+←/→", "scrub 1s"},
+				{"Home / End", "trim in/out"},
+				{"Shift+Home/End", "start/end"},
+				{"p / n", "jump boundary"},
+			},
+		},
+		{
+			title: "Selection & Trim",
+			entries: []helpEntry{
+				{"m", "toggle mark"},
+				{"Shift+Click", "select from playhead"},
+				{"[ / ]", "set trim in/out"},
+				{"{ / }", "clear trim in/out"},
+			},
+		},
+		{
+			title: "Spans & Editing",
+			entries: []helpEntry{
+				{"h", "hide range/span"},
+				{"u", "unhide span"},
+				{"x", "split at playhead"},
+				{"a", "add scene from sel"},
+				{"r", "rename span"},
+				{"d / Del", "delete scene"},
+			},
+		},
+		{
+			title: "Timeline & View",
+			entries: []helpEntry{
+				{"+ / -", "zoom in/out"},
+				{"0", "reset zoom"},
+				{"< / > (H/J)", "pan timeline"},
+				{"s", "cycle speed"},
+				{"o", "toggle loop"},
+				{"v", "show hidden"},
+			},
+		},
+		{
+			title: "Navigation & Files",
+			entries: []helpEntry{
+				{"Tab / L", "toggle spans list"},
+				{"↑ / ↓ (j/k)", "select span"},
+				{"^Z", "undo"},
+				{"^Y", "redo"},
+				{"^S", "save"},
+				{"q", "quit"},
+				{"?", "close help"},
+			},
+		},
+		{
+			title: "Mouse",
+			entries: []helpEntry{
+				{"Click preview", "play/pause"},
+				{"Dbl-click preview", "info"},
+				{"Drag ruler / ▼", "scrub"},
+				{"Drag track", "select"},
+				{"Drag ▐ / ▌", "trim"},
+			},
+		},
+	}
+
+	writeLine := func(x, y, innerW int, segs []styledSeg) {
+		moveTo(b, x, y)
+		used := 0
+		for _, sg := range segs {
+			rem := innerW - used
+			if rem <= 0 {
+				break
+			}
+			txt := sg.text
+			tw := ansi.StringWidth(txt)
+			if tw > rem {
+				txt = fitPlain(txt, rem)
+				tw = ansi.StringWidth(txt)
+			}
+			b.WriteString(ansiReset + sg.style + txt)
+			used += tw
+		}
+		if used < innerW {
+			b.WriteString(ansiReset + bgPanel + strings.Repeat(" ", innerW-used))
+		}
+		b.WriteString(ansiReset)
+	}
+
+	writeHint := func(x, y, innerW int) {
+		hint := "Press ? or Esc to close"
+		hw := ansi.StringWidth(hint)
+		padL := max(0, (innerW-hw)/2)
+		padR := max(0, innerW-hw-padL)
+		moveTo(b, x, y)
+		b.WriteString(ansiReset + bgPanel + strings.Repeat(" ", padL) + fgDim + fitPlain(hint, innerW) + strings.Repeat(" ", padR) + ansiReset)
+	}
+
+	// Build left/right columns for spacious two-column standard view.
+	// Left: Playback (8) + gap + Timeline & View (7) + gap + Selection & Trim (5) = 22 rows.
+	// Right: Spans & Editing (7) + gap + Navigation & Files (8) + gap + Mouse (6) = 23 rows.
+	type colRow struct {
+		isTitle bool
+		isBlank bool
+		title   string
+		entry   helpEntry
+	}
+	buildCol := func(idxs []int) ([]colRow, int) {
+		var rows []colRow
+		maxKeyW := 0
+		for si, idx := range idxs {
+			if si > 0 {
+				rows = append(rows, colRow{isBlank: true})
+			}
+			sec := sections[idx]
+			rows = append(rows, colRow{isTitle: true, title: sec.title})
+			for _, e := range sec.entries {
+				rows = append(rows, colRow{entry: e})
+				if kw := ansi.StringWidth(" " + e.key + " "); kw > maxKeyW {
+					maxKeyW = kw
+				}
+			}
+		}
+		return rows, maxKeyW
+	}
+
+	leftRows, leftKeyW := buildCol([]int{0, 3, 1})
+	rightRows, rightKeyW := buildCol([]int{2, 4, 5})
+	colH := max(len(leftRows), len(rightRows))
+
+	// Use spacious two-column layout whenever terminal fits it cleanly.
+	if layout.Cols >= 92 && layout.Rows >= colH+5 {
+		w := min(layout.Cols-2, 96)
+		topPad := 0
+		if layout.Rows >= colH+8 {
+			topPad = 1
+		}
+		h := min(layout.Rows-2, colH+topPad+4)
+		x := (layout.Cols - w) / 2
+		y := (layout.Rows - h) / 2
+		box := Rect{X: x, Y: y, W: w, H: h}
+		drawBox(b, box, "Keyboard Shortcuts", fgBlue, fgBright, bgPanel)
+
+		innerW := w - 2
+		padL, padR := 2, 2
+		gutterW := 5 // "  │  "
+		colSpace := innerW - padL - padR - gutterW
+		leftW := colSpace / 2
+		rightW := colSpace - leftW
+
+		formatCol := func(rows []colRow, rowIdx, colW, maxKeyW int) []styledSeg {
+			if rowIdx >= len(rows) || rows[rowIdx].isBlank {
+				return []styledSeg{{bgPanel, strings.Repeat(" ", colW)}}
+			}
+			cr := rows[rowIdx]
+			if cr.isTitle {
+				titleTxt := fitPlain(cr.title, colW)
+				tw := ansi.StringWidth(titleTxt)
+				ruleW := max(0, colW-tw-1)
+				segs := []styledSeg{{bgPanel + ansiBold + fgBlue, titleTxt}}
+				if ruleW > 0 {
+					segs = append(segs,
+						styledSeg{bgPanel, " "},
+						styledSeg{bgPanel + fgBorderSubtle, strings.Repeat("─", ruleW)},
+					)
+				} else if tw < colW {
+					segs = append(segs, styledSeg{bgPanel, strings.Repeat(" ", colW-tw)})
+				}
+				return segs
+			}
+			pill := " " + cr.entry.key + " "
+			pw := ansi.StringWidth(pill)
+			gap := max(1, maxKeyW-pw+2)
+			descBudget := max(0, colW-pw-gap)
+			desc := fitPlain(cr.entry.desc, descBudget)
+			dw := ansi.StringWidth(desc)
+			tail := max(0, colW-pw-gap-dw)
+			segs := []styledSeg{
+				{bgPill + fgBright, pill},
+				{bgPanel, strings.Repeat(" ", gap)},
+				{bgPanel + fgText, desc},
+			}
+			if tail > 0 {
+				segs = append(segs, styledSeg{bgPanel, strings.Repeat(" ", tail)})
+			}
+			return segs
+		}
+
+		for i := 0; i < colH && topPad+i < h-3; i++ {
+			segs := []styledSeg{{bgPanel, strings.Repeat(" ", padL)}}
+			segs = append(segs, formatCol(leftRows, i, leftW, leftKeyW)...)
+			segs = append(segs, styledSeg{bgPanel + fgBorderSubtle, "  │  "})
+			segs = append(segs, formatCol(rightRows, i, rightW, rightKeyW)...)
+			segs = append(segs, styledSeg{bgPanel, strings.Repeat(" ", padR)})
+			writeLine(x+1, y+1+topPad+i, innerW, segs)
+		}
+		writeHint(x+1, y+h-2, innerW)
+		return
+	}
+
+	// Single-column wrapped keycap layout for compact / narrow terminals.
+	w := min(layout.Cols-2, 78)
+	if w < 24 || layout.Rows < 6 {
+		return
+	}
+	innerW := w - 2
+	maxContentRows := max(1, layout.Rows-5) // 2 borders + 1 spacer + 1 hint
+
+	wrapEntries := func(entries []helpEntry, leadW, contW int) [][]styledSeg {
+		var lines [][]styledSeg
+		var cur []styledSeg
+		used := 0
+		budget := leadW
+		for _, e := range entries {
+			pill := " " + e.key + " "
+			desc := " " + e.desc
+			itemW := ansi.StringWidth(pill) + ansi.StringWidth(desc)
+			sep := 0
+			if len(cur) > 0 {
+				sep = 2
+			}
+			if len(cur) > 0 && used+sep+itemW > budget {
+				lines = append(lines, cur)
+				cur = nil
+				used = 0
+				budget = contW
+				sep = 0
+			}
+			if sep > 0 {
+				cur = append(cur, styledSeg{bgPanel, "  "})
+				used += sep
+			}
+			cur = append(cur,
+				styledSeg{bgPill + fgBright, pill},
+				styledSeg{bgPanel + fgText, desc},
+			)
+			used += itemW
+		}
+		if len(cur) > 0 {
+			lines = append(lines, cur)
+		}
+		return lines
+	}
+
+	// Prefer titled sections (title row + wrapped keycap lines); fall back to
+	// inline short section labels on ultra-compact heights (e.g. 60×18).
+	var contentLines [][]styledSeg
+	for _, sec := range sections {
+		contentLines = append(contentLines, []styledSeg{
+			{bgPanel, " "},
+			{bgPanel + ansiBold + fgBlue, sec.title},
+		})
+		for _, ln := range wrapEntries(sec.entries, innerW-2, innerW-2) {
+			row := append([]styledSeg{{bgPanel, " "}}, ln...)
+			contentLines = append(contentLines, row)
+		}
+	}
+	if len(contentLines) > maxContentRows {
+		// Ultra-compact inline-label fallback (e.g. 60×18) using concise
+		// descriptions so all 6 sections fit inside maxContentRows with
+		// intact borders and consistent styled keycaps.
+		ultra := []struct {
+			label string
+			rows  [][]helpEntry
+		}{
+			{"Playback", [][]helpEntry{
+				{{"Space", "play"}, {",/.", "step"}, {"←/→", "scrub"}},
+				{{"Home/End", "trim"}, {"p/n", "jump"}},
+			}},
+			{"Select", [][]helpEntry{
+				{{"m", "mark"}, {"[/]", "trim"}, {"{/}", "clear"}},
+				{{"Shift+Click", "select from playhead"}},
+			}},
+			{"Edit", [][]helpEntry{
+				{{"h", "hide"}, {"u", "unhide"}, {"x", "split"}, {"a", "add"}},
+				{{"r", "rename"}, {"d/Del", "delete"}},
+			}},
+			{"View", [][]helpEntry{
+				{{"+/-", "zoom"}, {"0", "reset"}, {"</>(H/J)", "pan"}},
+				{{"s", "speed"}, {"o", "loop"}, {"v", "hidden"}},
+			}},
+			{"Nav", [][]helpEntry{
+				{{"Tab/L", "list"}, {"↑/↓", "select"}, {"^Z", "undo"}},
+				{{"^Y", "redo"}, {"^S", "save"}, {"q", "quit"}, {"?", "help"}},
+			}},
+			{"Mouse", [][]helpEntry{
+				{{"Click", "play"}, {"Dbl-click", "info"}},
+				{{"Drag ▼", "scrub"}, {"Drag track", "sel"}, {"▐/▌", "trim"}},
+			}},
+		}
+		contentLines = nil
+		const labelW = 9 // "Playback "
+		pad := strings.Repeat(" ", 1+labelW)
+		for _, sec := range ultra {
+			lbl := fmt.Sprintf(" %-*s", labelW, sec.label)
+			for li, entries := range sec.rows {
+				var row []styledSeg
+				if li == 0 {
+					row = append(row, styledSeg{bgPanel + ansiBold + fgBlue, lbl})
+				} else {
+					row = append(row, styledSeg{bgPanel, pad})
+				}
+				for ei, e := range entries {
+					if ei > 0 {
+						row = append(row, styledSeg{bgPanel, "  "})
+					}
+					row = append(row,
+						styledSeg{bgPill + fgBright, " " + e.key + " "},
+						styledSeg{bgPanel + fgText, " " + e.desc},
+					)
+				}
+				contentLines = append(contentLines, row)
+			}
+		}
+	}
+
+	shown := min(len(contentLines), maxContentRows)
+	hasHint := layout.Rows >= shown+4
+	extraH := 2 // borders
+	if hasHint {
+		extraH = 4 // borders + spacer + hint
+	}
+	h := min(layout.Rows-2, shown+extraH)
+	if h < 6 {
 		return
 	}
 	x := (layout.Cols - w) / 2
 	y := (layout.Rows - h) / 2
 	box := Rect{X: x, Y: y, W: w, H: h}
 	drawBox(b, box, "Keyboard Shortcuts", fgBlue, fgBright, bgPanel)
-	innerW := w - 2
-	for i := 0; i < h-4 && i < len(rows); i++ {
-		moveTo(b, x+1, y+1+i)
-		prefix := " " + rows[i].cat + "  "
-		bodyBudget := max(0, innerW-ansi.StringWidth(prefix))
-		body := fitPlain(rows[i].body, bodyBudget)
-		pad := max(0, innerW-ansi.StringWidth(prefix)-ansi.StringWidth(body))
-		b.WriteString(bgPanel + ansiBold + fgBlue + prefix + ansiReset +
-			bgPanel + fgText + body + strings.Repeat(" ", pad) + ansiReset)
+
+	availRows := h - extraH
+	for i := 0; i < availRows && i < len(contentLines); i++ {
+		writeLine(x+1, y+1+i, innerW, contentLines[i])
 	}
-	if h >= len(rows)+4 {
-		hint := "Press ? or Esc to close"
-		hw := ansi.StringWidth(hint)
-		padL := max(0, (innerW-hw)/2)
-		padR := max(0, innerW-hw-padL)
-		moveTo(b, x+1, y+h-2)
-		b.WriteString(bgPanel + strings.Repeat(" ", padL) + fgDim + hint + strings.Repeat(" ", padR) + ansiReset)
+	if hasHint {
+		writeHint(x+1, y+h-2, innerW)
 	}
 }
 

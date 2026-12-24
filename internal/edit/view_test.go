@@ -385,9 +385,34 @@ func TestRenderChromeTruecolorAndRoundedBorders(t *testing.T) {
 		st.HelpOpen = true
 		helpOut, _ := RenderChrome(layout, st)
 		helpGrid := renderVirtualGrid(helpOut, layout.Cols, layout.Rows, ' ')
-		w := min(layout.Cols-2, 68)
-		h := min(layout.Rows-2, 10)
-		helpRect := Rect{X: (layout.Cols - w) / 2, Y: (layout.Rows - h) / 2, W: w, H: h}
+		tlX, tlY, brX, brY := -1, -1, -1, -1
+		for y := 0; y < layout.Rows; y++ {
+			for x := 0; x < layout.Cols; x++ {
+				if helpGrid[y][x] == '╭' && y > 0 && x > 0 {
+					if y+1 < layout.Rows && x+1 < layout.Cols && strings.Contains(string(helpGrid[y][x:min(layout.Cols, x+24)]), "Keyboard Shortcuts") {
+						tlX, tlY = x, y
+					}
+				}
+			}
+		}
+		if tlX >= 0 && tlY >= 0 {
+			for x := tlX + 1; x < layout.Cols; x++ {
+				if helpGrid[tlY][x] == '╮' {
+					brX = x
+					break
+				}
+			}
+			for y := tlY + 1; y < layout.Rows; y++ {
+				if helpGrid[y][tlX] == '╰' {
+					brY = y
+					break
+				}
+			}
+		}
+		if tlX < 0 || tlY < 0 || brX <= tlX || brY <= tlY {
+			t.Fatalf("HelpModal rounded box not found: tl=(%d,%d) br=(%d,%d)", tlX, tlY, brX, brY)
+		}
+		helpRect := Rect{X: tlX, Y: tlY, W: brX - tlX + 1, H: brY - tlY + 1}
 		assertRoundedBox(t, helpGrid, "HelpModal", helpRect)
 	}
 }
@@ -1441,12 +1466,12 @@ func TestRenderAddSceneButtonPromptAndHelp(t *testing.T) {
 		}
 	}
 
-	// Help modal lists 'a add scene' and 'd del scene'.
+	// Help modal lists add/delete scene keycaps and descriptions.
 	st.RenamePrompt = RenamePrompt{}
 	st.HelpOpen = true
 	helpFrame, _ := RenderChrome(stdLayout, st)
 	helpPlain := ansi.Strip(helpFrame)
-	for _, want := range []string{"a add scene", "d del scene"} {
+	for _, want := range []string{" a ", "add scene from sel", " d / Del ", "delete scene"} {
 		if !strings.Contains(helpPlain, want) {
 			t.Errorf("help modal missing %q", want)
 		}
@@ -1507,5 +1532,219 @@ func TestRenderChromePlayheadCapHitOnlyTopRow(t *testing.T) {
 		if got := grid[y][playCol]; got != '┃' {
 			t.Errorf("playhead line glyph at (%d,%d) = %q, want '┃'", playCol, y, got)
 		}
+	}
+}
+
+func TestRenderFooterHintsAndStatusReadyPreserved(t *testing.T) {
+	doc := sampleDoc()
+	st := sampleState(doc)
+
+	cases := []struct {
+		name  string
+		cols  int
+		rows  int
+		wants []string
+	}{
+		{
+			name:  "standard 120x36",
+			cols:  120,
+			rows:  36,
+			wants: []string{" Space play", " m mark", " a add", " d del", " q quit", " ? help"},
+		},
+		{
+			name:  "min standard 100x30",
+			cols:  100,
+			rows:  30,
+			wants: []string{" Space play", " m mark", " a add", " d del", " ? help"},
+		},
+		{
+			name:  "compact 80x24",
+			cols:  80,
+			rows:  24,
+			wants: []string{" Spc play", " m mark", " a add", " d del", " L list", " ? help"},
+		},
+		{
+			name:  "min compact 60x18",
+			cols:  60,
+			rows:  18,
+			wants: []string{" Spc play", " [/] trim", " h hide", " L list", " ^S save", " ? help"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := ComputeLayout(tc.cols, tc.rows, false)
+			out, hits := RenderChrome(layout, st)
+			assertHitsInBounds(t, hits, layout.Cols, layout.Rows)
+			grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+
+			footerRow := string(grid[layout.Footer.Y])
+			for _, want := range tc.wants {
+				if !strings.Contains(footerRow, want) {
+					t.Errorf("footer row %q missing %q", footerRow, want)
+				}
+			}
+
+			// Verify ● Ready stays in the bottom status bar and NOT in the header.
+			headerRow := string(grid[layout.Header.Y])
+			statusRow := string(grid[layout.Status.Y])
+			if strings.Contains(headerRow, "Ready") {
+				t.Errorf("header row must not contain Ready, got %q", headerRow)
+			}
+			if !strings.Contains(statusRow, "● Ready") {
+				t.Errorf("status row must contain '● Ready', got %q", statusRow)
+			}
+		})
+	}
+}
+
+func TestRenderHelpModalGroupedAndResponsive(t *testing.T) {
+	cases := []struct {
+		name      string
+		cols      int
+		rows      int
+		twoCol    bool
+		sections  []string
+		keyTokens []string
+		wantHint  bool
+	}{
+		{
+			name:   "standard 120x36",
+			cols:   120,
+			rows:   36,
+			twoCol: true,
+			sections: []string{
+				"Playback", "Selection & Trim", "Spans & Editing",
+				"Timeline & View", "Navigation & Files", "Mouse",
+			},
+			keyTokens: []string{
+				" Space ", " , / . ", " ← / → ", " Shift+←/→ ",
+				" Home / End ", " Shift+Home/End ", " p / n ",
+				" m ", " Shift+Click ", " [ / ] ", " { / } ",
+				" h ", " u ", " x ", " a ", " r ", " d / Del ",
+				" + / - ", " 0 ", " < / > (H/J) ", " s ", " o ", " v ",
+				" Tab / L ", " ↑ / ↓ (j/k) ", " ^Z ", " ^Y ", " ^S ", " q ", " ? ",
+				" Click preview ", " Dbl-click preview ", " Drag ruler / ▼ ",
+				" Drag track ", " Drag ▐ / ▌ ",
+			},
+			wantHint: true,
+		},
+		{
+			name:   "min standard 100x30",
+			cols:   100,
+			rows:   30,
+			twoCol: true,
+			sections: []string{
+				"Playback", "Selection & Trim", "Spans & Editing",
+				"Timeline & View", "Navigation & Files", "Mouse",
+			},
+			keyTokens: []string{" Space ", " m ", " a ", " d / Del ", " Drag ▐ / ▌ "},
+			wantHint:  true,
+		},
+		{
+			name:   "compact 80x24",
+			cols:   80,
+			rows:   24,
+			twoCol: false,
+			sections: []string{
+				"Playback", "Selection & Trim", "Spans & Editing",
+				"Timeline & View", "Navigation & Files", "Mouse",
+			},
+			keyTokens: []string{" Space ", " m ", " a ", " d / Del ", " ^S ", " ? "},
+			wantHint:  true,
+		},
+		{
+			name:      "min compact 60x18",
+			cols:      60,
+			rows:      18,
+			twoCol:    false,
+			sections:  []string{"Playback", "Select", "Edit", "View", "Nav", "Mouse"},
+			keyTokens: []string{" Space ", " m ", " h ", " a "},
+			wantHint:  true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := ComputeLayout(tc.cols, tc.rows, false)
+			var b strings.Builder
+			renderHelpModal(&b, layout)
+			out := b.String()
+			plain := ansi.Strip(out)
+
+			// Styled keycaps must use the same bgPill+fgBright style as renderFooter.
+			if !strings.Contains(out, bgPill+fgBright+" Space ") {
+				t.Errorf("expected styled bgPill+fgBright keycap for Space")
+			}
+
+			// Verify rounded box corners are intact and inside terminal bounds.
+			grid := renderVirtualGrid(out, tc.cols, tc.rows, ' ')
+			tlX, tlY := -1, -1
+			brX, brY := -1, -1
+			for y := 0; y < tc.rows; y++ {
+				for x := 0; x < tc.cols; x++ {
+					switch grid[y][x] {
+					case '╭':
+						tlX, tlY = x, y
+					case '╯':
+						brX, brY = x, y
+					}
+				}
+			}
+			if tlX < 0 || tlY < 0 || brX <= tlX || brY <= tlY {
+				t.Fatalf("help modal box corners missing/invalid: tl=(%d,%d) br=(%d,%d)", tlX, tlY, brX, brY)
+			}
+			if tlX < 0 || brX >= tc.cols || tlY < 0 || brY >= tc.rows {
+				t.Fatalf("help modal box overflows %dx%d: tl=(%d,%d) br=(%d,%d)", tc.cols, tc.rows, tlX, tlY, brX, brY)
+			}
+			assertRoundedBox(t, grid, tc.name, Rect{X: tlX, Y: tlY, W: brX - tlX + 1, H: brY - tlY + 1})
+
+			// Ensure side borders aren't overwritten inside the modal.
+			for y := tlY + 1; y < brY; y++ {
+				if grid[y][tlX] != '│' {
+					t.Errorf("left border overwritten at (%d,%d): %q", tlX, y, grid[y][tlX])
+				}
+				if grid[y][brX] != '│' {
+					t.Errorf("right border overwritten at (%d,%d): %q", brX, y, grid[y][brX])
+				}
+			}
+
+			// Check two-column separator presence matches expected mode.
+			hasDivider := false
+			for y := tlY + 1; y < brY; y++ {
+				for x := tlX + 1; x < brX; x++ {
+					if grid[y][x] == '│' {
+						hasDivider = true
+					}
+				}
+			}
+			if tc.twoCol && !hasDivider {
+				t.Errorf("expected two-column divider '│' at %dx%d", tc.cols, tc.rows)
+			}
+			if !tc.twoCol && hasDivider {
+				t.Errorf("unexpected two-column divider '│' at %dx%d", tc.cols, tc.rows)
+			}
+
+			if !strings.Contains(plain, "Keyboard Shortcuts") {
+				t.Errorf("help modal missing title")
+			}
+			if tc.wantHint && !strings.Contains(plain, "Press ? or Esc to close") {
+				t.Errorf("help modal missing close hint")
+			}
+			for _, sec := range tc.sections {
+				if !strings.Contains(plain, sec) {
+					t.Errorf("help modal missing section %q", sec)
+				}
+			}
+			for _, tok := range tc.keyTokens {
+				if !strings.Contains(plain, tok) {
+					t.Errorf("help modal missing keycap %q", tok)
+				}
+			}
+			if tc.twoCol {
+				assertNoBoldAt(t, out, "play/pause")
+				assertNoBoldAt(t, out, "delete scene")
+			}
+		})
 	}
 }
