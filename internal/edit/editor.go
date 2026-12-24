@@ -97,6 +97,7 @@ type Editor struct {
 	kitty        *KittyViewport
 	kittyDirty   bool
 	kittyHidden  bool
+	screenDirty  bool
 
 	worker            *RenderWorker
 	lastImg           *image.RGBA
@@ -315,6 +316,7 @@ func (e *Editor) Resize(cols, rows int, cell CellPixels) {
 		e.drawerOpen = false
 	}
 	e.kittyDirty = true
+	e.screenDirty = true
 	e.hasRenderedSnap = false
 	if e.usesRasterWorker() && !e.overlayCoversViewport() && e.layout.Mode != LayoutTooSmall {
 		e.requestRender(true)
@@ -323,53 +325,84 @@ func (e *Editor) Resize(cols, rows int, cell CellPixels) {
 
 // Render produces one complete terminal frame (chrome + viewport preview).
 func (e *Editor) Render() string {
+	clearAll := e.screenDirty
+	e.screenDirty = false
+
 	chrome, hits := RenderChrome(e.layout, e.ViewState())
 	e.hitRegions = hits
 
+	var b strings.Builder
+	if clearAll {
+		chrome = strings.TrimPrefix(chrome, syncBegin)
+		chrome = strings.TrimSuffix(chrome, syncEnd)
+		b.WriteString(syncBegin)
+		b.WriteString(bgCanvas)
+		b.WriteString("\x1b[2J")
+	}
+	b.WriteString(chrome)
+	e.writePreview(&b, clearAll)
+	if clearAll {
+		b.WriteString(syncEnd)
+	}
+	return b.String()
+}
+
+func (e *Editor) writePreview(b *strings.Builder, clearAll bool) {
 	if e.layout.Mode == LayoutTooSmall || e.overlayCoversViewport() {
 		if e.graphicsMode == GraphicsKitty && e.kitty != nil && !e.kittyHidden {
-			seq := e.kitty.Hide()
+			b.WriteString(e.kitty.Hide())
 			e.kittyHidden = true
-			return chrome + seq
 		}
-		return chrome
+		return
 	}
 
-	if e.graphicsMode == GraphicsText {
+	if clearAll {
+		b.WriteString(clearPreviewInner(e.layout.PreviewInner))
+	}
+
+	clearIfNeeded := func() {
+		if !clearAll {
+			b.WriteString(clearPreviewInner(e.layout.PreviewInner))
+		}
+	}
+
+	switch e.graphicsMode {
+	case GraphicsText:
 		if e.idx == nil {
-			return chrome + clearPreviewInner(e.layout.PreviewInner)
+			clearIfNeeded()
+			return
 		}
 		frame, ok := e.idx.FrameAt(e.playhead)
 		if !ok {
-			return chrome + clearPreviewInner(e.layout.PreviewInner)
+			clearIfNeeded()
+			return
 		}
-		return chrome + RenderTextPreview(frame.Snap, e.layout.PreviewInner)
-	}
-
-	if e.graphicsMode == GraphicsHalfBlock {
+		b.WriteString(RenderTextPreview(frame.Snap, e.layout.PreviewInner))
+	case GraphicsHalfBlock:
 		if e.lastImg == nil {
-			return chrome + clearPreviewInner(e.layout.PreviewInner)
+			clearIfNeeded()
+			return
 		}
 		e.kittyDirty = false
 		e.kittyHidden = false
-		return chrome + RenderHalfBlockPreview(e.lastImg, e.layout.PreviewInner, e.cell)
-	}
-
-	if e.kitty != nil && e.lastImg != nil && (e.kittyDirty || e.kittyHidden) {
-		seq, err := e.kitty.RenderFrame(e.lastImg, e.layout.PreviewInner, e.cell)
-		if err != nil {
-			e.statusToast = fmt.Sprintf("Kitty error: %v", err)
-			return chrome
+		b.WriteString(RenderHalfBlockPreview(e.lastImg, e.layout.PreviewInner, e.cell))
+	default:
+		if e.kitty != nil && e.lastImg != nil && (e.kittyDirty || e.kittyHidden) {
+			seq, err := e.kitty.RenderFrame(e.lastImg, e.layout.PreviewInner, e.cell)
+			if err != nil {
+				e.statusToast = fmt.Sprintf("Kitty error: %v", err)
+				return
+			}
+			e.kittyDirty = false
+			e.kittyHidden = false
+			b.WriteString(seq)
+			return
 		}
-		e.kittyDirty = false
-		e.kittyHidden = false
-		return chrome + seq
+		if e.lastImg == nil && e.kittyDirty {
+			e.kittyDirty = false
+			clearIfNeeded()
+		}
 	}
-	if e.lastImg == nil && e.kittyDirty {
-		e.kittyDirty = false
-		return chrome + clearPreviewInner(e.layout.PreviewInner)
-	}
-	return chrome
 }
 
 func clearPreviewInner(inner Rect) string {

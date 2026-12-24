@@ -1267,3 +1267,61 @@ func TestEditorDeleteScene(t *testing.T) {
 		}
 	})
 }
+
+func TestEditorResizeClearsScreenAndPreviewInnerBeforeKitty(t *testing.T) {
+	t.Parallel()
+
+	ed, _ := newTestEditor(t, Options{FPS: 10})
+	ed.SetGraphicsMode(GraphicsKitty, false)
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	ed.lastImg = img
+	_ = ed.Render()
+
+	// Resize to a larger window and render once.
+	ed.Resize(160, 48, CellPixels{W: 9, H: 18})
+	frame := ed.Render()
+
+	// Whole frame is wrapped in a single synchronized-update block.
+	if !strings.HasPrefix(frame, syncBegin) {
+		t.Fatal("expected resized frame to start with syncBegin")
+	}
+	if !strings.HasSuffix(frame, syncEnd) {
+		t.Fatal("expected resized frame to end with syncEnd")
+	}
+	if got := strings.Count(frame, syncBegin); got != 1 {
+		t.Fatalf("syncBegin count = %d, want 1", got)
+	}
+	if got := strings.Count(frame, syncEnd); got != 1 {
+		t.Fatalf("syncEnd count = %d, want 1", got)
+	}
+
+	// Screen clear with canvas background precedes chrome.
+	clearSeq := syncBegin + bgCanvas + "\x1b[2J"
+	if !strings.HasPrefix(frame, clearSeq) {
+		t.Fatalf("expected resized frame to begin with %q", clearSeq)
+	}
+	chromeIdx := strings.Index(frame, "shellshot edit")
+	if chromeIdx < len(clearSeq) {
+		t.Fatalf("expected chrome after screen clear, chromeIdx=%d clearLen=%d", chromeIdx, len(clearSeq))
+	}
+
+	// PreviewInner is cleared with bgCanvas spaces after chrome and before Kitty APC.
+	previewClear := clearPreviewInner(ed.layout.PreviewInner)
+	if previewClear == "" {
+		t.Fatal("expected non-empty clearPreviewInner sequence")
+	}
+	previewClearIdx := strings.Index(frame, previewClear)
+	if previewClearIdx <= chromeIdx {
+		t.Fatalf("expected clearPreviewInner after chrome, previewClearIdx=%d chromeIdx=%d", previewClearIdx, chromeIdx)
+	}
+	kittyIdx := strings.Index(frame, "\x1b_G")
+	if kittyIdx <= previewClearIdx+len(previewClear)-1 {
+		t.Fatalf("expected Kitty APC sequence after clearPreviewInner, kittyIdx=%d previewClearEnd=%d", kittyIdx, previewClearIdx+len(previewClear))
+	}
+
+	// Subsequent Render without Resize must not emit \x1b[2J.
+	nextFrame := ed.Render()
+	if strings.Contains(nextFrame, "\x1b[2J") {
+		t.Fatal("unexpected \\x1b[2J on non-resize Render")
+	}
+}
