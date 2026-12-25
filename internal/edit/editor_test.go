@@ -1663,3 +1663,139 @@ func TestNewEditorInitialSelectedSpan(t *testing.T) {
 		}
 	})
 }
+
+func TestMoveSelectedSpanSkipsHiddenWhenHiddenOff(t *testing.T) {
+	t.Parallel()
+
+	writeNestedHiddenFixture := func(t *testing.T) string {
+		t.Helper()
+		return writeTestRecording(t, "nested-hidden.shot",
+			head.Head{Cols: 40, Rows: 10},
+			bin.WriterOptions{CoalesceTicks: 0},
+			0o600,
+			func(w *bin.Writer) {
+				_ = w.Span(0, event.Span{Op: event.SpanBegin, ID: 1, Type: event.SpanHidden, Name: "leading"})
+				_ = w.WriteEvent(0, event.KindOut, []byte("lead\r\n"))
+				_ = w.Span(2*time.Second, event.Span{Op: event.SpanEnd, ID: 1})
+
+				_ = w.Span(2*time.Second, event.Span{Op: event.SpanBegin, ID: 2, Type: event.SpanScene, Name: "scene-a"})
+				_ = w.WriteEvent(2*time.Second, event.KindOut, []byte("a-start\r\n"))
+				_ = w.Span(3*time.Second, event.Span{Op: event.SpanBegin, ID: 3, Type: event.SpanHidden, Name: "nested"})
+				_ = w.WriteEvent(3*time.Second, event.KindOut, []byte("secret\r\n"))
+				_ = w.Span(4*time.Second, event.Span{Op: event.SpanEnd, ID: 3})
+				_ = w.WriteEvent(5*time.Second, event.KindOut, []byte("a-end\r\n"))
+				_ = w.Span(6*time.Second, event.Span{Op: event.SpanEnd, ID: 2})
+
+				_ = w.Span(6*time.Second, event.Span{Op: event.SpanBegin, ID: 4, Type: event.SpanScene, Name: "scene-b"})
+				_ = w.WriteEvent(6*time.Second, event.KindOut, []byte("b\r\n"))
+				_ = w.Span(8*time.Second, event.Span{Op: event.SpanEnd, ID: 4})
+
+				_ = w.Span(8*time.Second, event.Span{Op: event.SpanBegin, ID: 5, Type: event.SpanHidden, Name: "trailing"})
+				_ = w.WriteEvent(8*time.Second, event.KindOut, []byte("trail\r\n"))
+				_ = w.Span(10*time.Second, event.Span{Op: event.SpanEnd, ID: 5})
+				_ = w.WriteEvent(10*time.Second, event.KindExit, []byte{0})
+			},
+		)
+	}
+
+	t.Run("showHidden false skips leading nested and trailing hidden spans", func(t *testing.T) {
+		ed, _ := newTestEditor(t, Options{SrcPath: writeNestedHiddenFixture(t), FPS: 10})
+		spans := ed.Doc().Spans
+		if len(spans) != 5 {
+			t.Fatalf("len(spans) = %d, want 5", len(spans))
+		}
+		if ed.showHidden {
+			t.Fatal("expected showHidden=false by default")
+		}
+		// Initial selection is scene-a (index 1), skipping leading hidden.
+		if ed.SelectedSpan() != 1 || spans[1].Name != "scene-a" {
+			t.Fatalf("initial selectedSpan = %d (%q), want 1 (scene-a)", ed.SelectedSpan(), spans[ed.SelectedSpan()].Name)
+		}
+		if ed.Playhead() != spans[1].Start {
+			t.Fatalf("initial playhead = %v, want %v", ed.Playhead(), spans[1].Start)
+		}
+
+		// Up from scene-a must stay on scene-a (does not enter leading hidden).
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyUp})
+		if ed.SelectedSpan() != 1 || ed.Playhead() != spans[1].Start {
+			t.Fatalf("after Up from scene-a: selectedSpan=%d playhead=%v, want 1/%v", ed.SelectedSpan(), ed.Playhead(), spans[1].Start)
+		}
+
+		// Down from scene-a must skip nested hidden (index 2) and land on scene-b (index 3).
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDown})
+		if ed.SelectedSpan() != 3 || ed.Playhead() != spans[3].Start {
+			t.Fatalf("after Down from scene-a: selectedSpan=%d playhead=%v, want 3/%v", ed.SelectedSpan(), ed.Playhead(), spans[3].Start)
+		}
+
+		// Down from scene-b must stay on scene-b (does not enter trailing hidden).
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDown})
+		if ed.SelectedSpan() != 3 || ed.Playhead() != spans[3].Start {
+			t.Fatalf("after Down from scene-b: selectedSpan=%d playhead=%v, want 3/%v", ed.SelectedSpan(), ed.Playhead(), spans[3].Start)
+		}
+
+		// Up from scene-b skips nested hidden and lands back on scene-a.
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyUp})
+		if ed.SelectedSpan() != 1 || ed.Playhead() != spans[1].Start {
+			t.Fatalf("after Up from scene-b: selectedSpan=%d playhead=%v, want 1/%v", ed.SelectedSpan(), ed.Playhead(), spans[1].Start)
+		}
+	})
+
+	t.Run("showHidden true visits every span including hidden", func(t *testing.T) {
+		ed, _ := newTestEditor(t, Options{SrcPath: writeNestedHiddenFixture(t), FPS: 10})
+		spans := ed.Doc().Spans
+		if len(spans) != 5 {
+			t.Fatalf("len(spans) = %d, want 5", len(spans))
+		}
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyRune, Rune: 'v'}) // showHidden = true
+		if !ed.showHidden {
+			t.Fatal("expected showHidden=true after 'v'")
+		}
+
+		// Up from scene-a lands on leading hidden (index 0).
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyUp})
+		if ed.SelectedSpan() != 0 || ed.Playhead() != spans[0].Start {
+			t.Fatalf("after Up from scene-a: selectedSpan=%d playhead=%v, want 0/%v", ed.SelectedSpan(), ed.Playhead(), spans[0].Start)
+		}
+
+		// Down steps through every span in order: 1, 2, 3, 4.
+		for want := 1; want < len(spans); want++ {
+			ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDown})
+			if ed.SelectedSpan() != want || ed.Playhead() != spans[want].Start {
+				t.Fatalf("step %d: selectedSpan=%d playhead=%v, want %d/%v", want, ed.SelectedSpan(), ed.Playhead(), want, spans[want].Start)
+			}
+		}
+	})
+
+	t.Run("all-hidden doc with showHidden false does not move or panic", func(t *testing.T) {
+		path := writeTestRecording(t, "all-hidden.shot",
+			head.Head{Cols: 40, Rows: 10},
+			bin.WriterOptions{CoalesceTicks: 0},
+			0o600,
+			func(w *bin.Writer) {
+				_ = w.Span(0, event.Span{Op: event.SpanBegin, ID: 1, Type: event.SpanHidden, Name: "h1"})
+				_ = w.WriteEvent(0, event.KindOut, []byte("one\r\n"))
+				_ = w.Span(2*time.Second, event.Span{Op: event.SpanEnd, ID: 1})
+				_ = w.Span(2*time.Second, event.Span{Op: event.SpanBegin, ID: 2, Type: event.SpanHidden, Name: "h2"})
+				_ = w.WriteEvent(2*time.Second, event.KindOut, []byte("two\r\n"))
+				_ = w.Span(4*time.Second, event.Span{Op: event.SpanEnd, ID: 2})
+				_ = w.WriteEvent(4*time.Second, event.KindExit, []byte{0})
+			},
+		)
+		ed, _ := newTestEditor(t, Options{SrcPath: path, FPS: 10})
+		startSel := ed.SelectedSpan()
+		startPlayhead := ed.Playhead()
+
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDown})
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyUp})
+		if ed.SelectedSpan() != startSel || ed.Playhead() != startPlayhead {
+			t.Fatalf("all-hidden nav moved: selectedSpan=%d playhead=%v, want %d/%v", ed.SelectedSpan(), ed.Playhead(), startSel, startPlayhead)
+		}
+
+		ed.selectedSpan = -1
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyDown})
+		ed.HandleKey(InputEvent{Kind: InputKey, Key: KeyUp})
+		if ed.SelectedSpan() != -1 || ed.Playhead() != startPlayhead {
+			t.Fatalf("all-hidden nav from -1 moved: selectedSpan=%d playhead=%v, want -1/%v", ed.SelectedSpan(), ed.Playhead(), startPlayhead)
+		}
+	})
+}

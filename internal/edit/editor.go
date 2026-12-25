@@ -1040,13 +1040,38 @@ func (e *Editor) moveSelectedSpan(dir int) {
 		e.selectedSpan = -1
 		return
 	}
-	if e.selectedSpan < 0 {
-		e.selectedSpan = 0
-	} else {
-		e.selectedSpan = clampInt(e.selectedSpan+dir, 0, len(e.doc.Spans)-1)
+	if e.showHidden {
+		if e.selectedSpan < 0 {
+			e.selectedSpan = 0
+		} else {
+			e.selectedSpan = clampInt(e.selectedSpan+dir, 0, len(e.doc.Spans)-1)
+		}
+		e.playing = false
+		e.setPlayhead(e.doc.Spans[e.selectedSpan].Start, false)
+		return
 	}
-	e.playing = false
-	e.setPlayhead(e.doc.Spans[e.selectedSpan].Start, false)
+	if e.selectedSpan < 0 {
+		for i, s := range e.doc.Spans {
+			if s.Type != event.SpanHidden {
+				e.selectedSpan = i
+				e.playing = false
+				e.setPlayhead(s.Start, false)
+				return
+			}
+		}
+		return
+	}
+	if dir == 0 {
+		return
+	}
+	for i := e.selectedSpan + dir; i >= 0 && i < len(e.doc.Spans); i += dir {
+		if e.doc.Spans[i].Type != event.SpanHidden {
+			e.selectedSpan = i
+			e.playing = false
+			e.setPlayhead(e.doc.Spans[i].Start, false)
+			return
+		}
+	}
 }
 
 func (e *Editor) seekSelectedSpanEdge(end bool) {
