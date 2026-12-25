@@ -76,7 +76,8 @@ type Plan struct {
 	// span (when Options.Tail is set) are omitted.
 	Boundaries []time.Duration
 	// HasScene reports whether Options.Scene restricted the plan to the
-	// recording-clock range [SceneFrom, SceneTo).
+	// recording-clock range [SceneFrom, SceneTo), intersected with any active
+	// dedicated trim bounds (empty when trim lies outside the scene).
 	HasScene           bool
 	SceneFrom, SceneTo time.Duration
 }
@@ -178,10 +179,12 @@ func buildScene(found []spans.Span, o Options) (Plan, error) {
 		return Plan{}, err
 	}
 	plan.Segments, plan.Boundaries = restrictToScene(plan.Segments, plan.Boundaries, target.Start, target.End, o.Tail)
-	if o.TrimIn > 0 || o.TrimOut > 0 {
-		plan.Segments, plan.Boundaries = applyTrim(plan.Segments, plan.Boundaries, o.TrimIn, o.TrimOut, o.Tail)
+	sceneFrom, sceneTo := target.Start, target.End
+	if trimIn, trimOut, ok := normalizeTrim(o.TrimIn, o.TrimOut); ok {
+		plan.Segments, plan.Boundaries = applySceneTrim(plan.Segments, plan.Boundaries, target.End, trimIn, trimOut, o.Tail)
+		sceneFrom, sceneTo = clipWindow(target.Start, target.End, trimIn, trimOut)
 	}
-	plan.HasScene, plan.SceneFrom, plan.SceneTo = true, target.Start, target.End
+	plan.HasScene, plan.SceneFrom, plan.SceneTo = true, sceneFrom, sceneTo
 	return plan, nil
 }
 
@@ -296,10 +299,9 @@ func isPlainSkip(s timeline.Segment) bool {
 	return s.Skip && s.Speed == 0 && s.IdleLimit == 0 && s.Hold == 0
 }
 
-// applyTrim overlays dedicated [0, trimIn) and [trimOut, end) Skip ranges onto
-// already-flattened segments and adjusts forced frame boundaries without
-// passing overlapping ranges back through timeline.FlattenSegments.
-func applyTrim(segments []timeline.Segment, boundaries []time.Duration, trimIn, trimOut time.Duration, tail *Tail) ([]timeline.Segment, []time.Duration) {
+// normalizeTrim clamps negative bounds to zero and reports whether an active
+// trim range remains (at least one bound positive and not inverted).
+func normalizeTrim(trimIn, trimOut time.Duration) (in, out time.Duration, ok bool) {
 	if trimIn < 0 {
 		trimIn = 0
 	}
@@ -307,9 +309,65 @@ func applyTrim(segments []timeline.Segment, boundaries []time.Duration, trimIn, 
 		trimOut = 0
 	}
 	if trimIn == 0 && trimOut == 0 {
-		return segments, boundaries
+		return 0, 0, false
 	}
 	if trimIn > 0 && trimOut > 0 && trimIn >= trimOut {
+		return 0, 0, false
+	}
+	return trimIn, trimOut, true
+}
+
+// clipWindow intersects [start, end) with active [trimIn, trimOut) bounds. A
+// zero bound leaves that side open. An empty intersection returns [start, start).
+func clipWindow(start, end, trimIn, trimOut time.Duration) (from, to time.Duration) {
+	from, to = start, end
+	if trimIn > 0 {
+		from = max(from, trimIn)
+	}
+	if trimOut > 0 {
+		to = min(to, trimOut)
+	}
+	if to <= from {
+		return start, start
+	}
+	return from, to
+}
+
+// applySceneTrim applies normalized trim bounds to a scene-restricted plan.
+// trimTrailingHidden parks a scene's Hold on the extended tail Skip past
+// sceneEnd; when TrimOut does not cut into the scene (and TrimIn leaves part
+// of the scene before that tail), that Hold is restored on the kept Skip tail
+// after applyTrim splits and merges adjacent skips.
+func applySceneTrim(segments []timeline.Segment, boundaries []time.Duration, sceneEnd, trimIn, trimOut time.Duration, tail *Tail) ([]timeline.Segment, []time.Duration) {
+	var parkedHold time.Duration
+	if n := len(segments); n > 0 && trimOut >= sceneEnd {
+		last := segments[n-1]
+		if last.Skip && last.Hold > 0 && last.To > sceneEnd && trimIn < last.From {
+			parkedHold = last.Hold
+		}
+	}
+	segments, boundaries = applyTrim(segments, boundaries, trimIn, trimOut, tail)
+	if parkedHold > 0 {
+		for i := len(segments) - 1; i >= 0; i-- {
+			s := &segments[i]
+			if !s.Skip || s.From >= sceneEnd {
+				continue
+			}
+			if s.Hold == 0 {
+				s.Hold = parkedHold
+			}
+			break
+		}
+	}
+	return segments, boundaries
+}
+
+// applyTrim overlays dedicated [0, trimIn) and [trimOut, end) Skip ranges onto
+// already-flattened segments and adjusts forced frame boundaries without
+// passing overlapping ranges back through timeline.FlattenSegments.
+func applyTrim(segments []timeline.Segment, boundaries []time.Duration, trimIn, trimOut time.Duration, tail *Tail) ([]timeline.Segment, []time.Duration) {
+	trimIn, trimOut, ok := normalizeTrim(trimIn, trimOut)
+	if !ok {
 		return segments, boundaries
 	}
 

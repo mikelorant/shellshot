@@ -582,3 +582,52 @@ func TestExportRespectsDedicatedTrimMetadata(t *testing.T) {
 		t.Error("trimmed export final frame does not match screen before TrimOut")
 	}
 }
+
+func TestExportSceneWithDedicatedTrim(t *testing.T) {
+	t.Parallel()
+	// scene demo: [200, 1000), trim: [300, 900), hidden inside trimmed scene: [500, 700)
+	// t=100 "a" | 200 scene begin "b" | trim-in=300 | 400 "c" | 500..700 hidden "d" | 800 "e" | trim-out=900 | 900 "f" | 1000 scene end | 1100 "g" | exit 1200
+	data := buildRecording(t, head.Head{Cols: 10, Rows: 2}, bin.WriterOptions{
+		Meta: head.SetTrimMeta(nil, ms(300), ms(900)),
+	}, func(w *bin.Writer, _ *bytes.Buffer) {
+		out(t, w, 100, "a")
+		span(t, w, 200, spanBegin(1, event.SpanScene, 0, "demo", event.SpanHints{}))
+		out(t, w, 200, "b")
+		out(t, w, 400, "c")
+		span(t, w, 500, spanBegin(2, event.SpanHidden, 1, "", event.SpanHints{}))
+		out(t, w, 600, "d")
+		span(t, w, 700, spanEnd(2))
+		out(t, w, 800, "e")
+		out(t, w, 900, "f")
+		span(t, w, 1000, spanEnd(1))
+		out(t, w, 1100, "g")
+		must(t, w.Exit(ms(1200), 0))
+	})
+	in := writeFile(t, "scene_trimmed.shot", data)
+
+	// Kept frames: 300 "ab" (100ms), 400 "abc" (100ms), 700 "abcd" (100ms), 800 "abcde" (100ms + 2s hold = 2100ms).
+	def, _ := exportSpans(t, in, "--scene", "demo")
+	checkDelays(t, def, 100, 100, 100, 2100)
+
+	// --show-hidden reveals hidden [500, 700) without un-trimming [200, 300) or [900, 1000).
+	// Kept frames: 300 "ab" (100ms), 400 "abc" (200ms), 600 "abcd" (200ms), 800 "abcde" (100ms + 2s hold = 2100ms).
+	shown, _ := exportSpans(t, in, "--scene", "demo", "--show-hidden")
+	checkDelays(t, shown, 100, 200, 200, 2100)
+
+	// Trim completely outside scene yields no frames.
+	outsideData := buildRecording(t, head.Head{Cols: 10, Rows: 2}, bin.WriterOptions{
+		Meta: head.SetTrimMeta(nil, 0, ms(150)),
+	}, func(w *bin.Writer, _ *bytes.Buffer) {
+		out(t, w, 100, "a")
+		span(t, w, 200, spanBegin(1, event.SpanScene, 0, "demo", event.SpanHints{}))
+		out(t, w, 400, "b")
+		span(t, w, 800, spanEnd(1))
+		must(t, w.Exit(ms(900), 0))
+	})
+	outsideIn := writeFile(t, "scene_trimmed_outside.shot", outsideData)
+	outPath := filepath.Join(t.TempDir(), "out.png")
+	code, stderr := runExportCmd(t, outsideIn, "-o", outPath, "--fps", spanFPS, "--keep-leading-blank", "--scene", "demo")
+	if code == 0 || !strings.Contains(stderr, "no frames") {
+		t.Errorf("export --scene demo (trim outside): exit %d, stderr %q, want no frames error", code, stderr)
+	}
+}

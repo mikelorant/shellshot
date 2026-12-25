@@ -390,3 +390,144 @@ func TestReplayRespectsDedicatedTrimMetadata(t *testing.T) {
 		t.Errorf("trimmed waits = %v, want %v", waits, want)
 	}
 }
+
+func TestReplaySceneWithDedicatedTrim(t *testing.T) {
+	t.Parallel()
+	runSummary := func(path string, args ...string) (string, string) {
+		t.Helper()
+		code, stdout, stderr := runReplayCmd(t, append([]string{path, "--speed", "1000", "--fps", "10", "--clear", "--keep-leading-blank"}, args...)...)
+		if code != 0 {
+			t.Fatalf("replay %v: exit %d, stderr %q", args, code, stderr)
+		}
+		return stdout, stderr
+	}
+
+	t.Run("trim clips scene without hidden spans", func(t *testing.T) {
+		t.Parallel()
+		// scene demo: [200, 800), no hidden spans, trim: [300, 700) -> 0.4s recorded, no hidden cuts.
+		data := buildRecording(t, head.Head{Cols: 10, Rows: 2}, bin.WriterOptions{
+			Meta: head.SetTrimMeta(nil, ms(300), ms(700)),
+		}, func(w *bin.Writer, _ *bytes.Buffer) {
+			out(t, w, 100, "a")
+			span(t, w, 200, spanBegin(1, event.SpanScene, 0, "demo", event.SpanHints{}))
+			out(t, w, 400, "b")
+			out(t, w, 600, "c")
+			out(t, w, 700, "Z")
+			span(t, w, 800, spanEnd(1))
+			must(t, w.Exit(ms(900), 0))
+		})
+		path := writeFile(t, "scene_trim_clip.shot", data)
+
+		out, stderr := runSummary(path, "--scene", "demo")
+		if strings.Contains(out, "Z") {
+			t.Errorf("clipped scene leaked trimmed-out frame Z: %q", out)
+		}
+		if !strings.Contains(stderr, "0.4s recorded") {
+			t.Errorf("summary lacks trimmed duration 0.4s recorded:\n%s", stderr)
+		}
+		if strings.Contains(stderr, "hidden  ") {
+			t.Errorf("summary counted trim skips as hidden cuts:\n%s", stderr)
+		}
+		waits, _, _ := plannedWaits(t, path, replay.Options{}, spanplan.Options{Scene: "demo"})
+		if want := durations(100, 200, 100); !reflect.DeepEqual(waits, want) {
+			t.Errorf("waits = %v, want %v", waits, want)
+		}
+	})
+
+	t.Run("trim clips scene with inner hidden span", func(t *testing.T) {
+		t.Parallel()
+		// scene demo: [200, 1000), trim: [300, 900) -> 0.6s recorded; hidden [500, 700) -> 1 span cut, 0.2s.
+		data := buildRecording(t, head.Head{Cols: 10, Rows: 2}, bin.WriterOptions{
+			Meta: head.SetTrimMeta(nil, ms(300), ms(900)),
+		}, func(w *bin.Writer, _ *bytes.Buffer) {
+			out(t, w, 100, "a")
+			span(t, w, 200, spanBegin(1, event.SpanScene, 0, "demo", event.SpanHints{}))
+			out(t, w, 400, "b")
+			span(t, w, 500, spanBegin(2, event.SpanHidden, 1, "", event.SpanHints{}))
+			out(t, w, 550, "SECRET")
+			out(t, w, 650, "\x1b[6D\x1b[K")
+			span(t, w, 700, spanEnd(2))
+			out(t, w, 800, "c")
+			out(t, w, 900, "Z")
+			span(t, w, 1000, spanEnd(1))
+			must(t, w.Exit(ms(1100), 0))
+		})
+		path := writeFile(t, "scene_trim_hidden.shot", data)
+
+		out, stderr := runSummary(path, "--scene", "demo")
+		if strings.Contains(out, "SECRET") || strings.Contains(out, "Z") {
+			t.Errorf("clipped scene leaked hidden or trimmed-out text: %q", out)
+		}
+		for _, want := range []string{"0.6s recorded", "hidden       1 span cut, 0.2s"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("summary lacks %q:\n%s", want, stderr)
+			}
+		}
+	})
+
+	t.Run("trim overlapping hidden span inside scene counts only trimmed overlap", func(t *testing.T) {
+		t.Parallel()
+		// scene demo: [200, 800), hidden: [400, 600), trim: [500, 700) -> 0.2s recorded, 1 span cut, 0.1s.
+		data := buildRecording(t, head.Head{Cols: 10, Rows: 2}, bin.WriterOptions{
+			Meta: head.SetTrimMeta(nil, ms(500), ms(700)),
+		}, func(w *bin.Writer, _ *bytes.Buffer) {
+			out(t, w, 100, "a")
+			span(t, w, 200, spanBegin(1, event.SpanScene, 0, "demo", event.SpanHints{}))
+			out(t, w, 300, "b")
+			span(t, w, 400, spanBegin(2, event.SpanHidden, 1, "", event.SpanHints{}))
+			out(t, w, 500, "SECRET")
+			span(t, w, 600, spanEnd(2))
+			out(t, w, 650, "c")
+			span(t, w, 800, spanEnd(1))
+			must(t, w.Exit(ms(900), 0))
+		})
+		path := writeFile(t, "scene_trim_overlap.shot", data)
+
+		_, stderr := runSummary(path, "--scene", "demo")
+		for _, want := range []string{"0.2s recorded", "hidden       1 span cut, 0.1s"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("summary lacks %q:\n%s", want, stderr)
+			}
+		}
+	})
+
+	t.Run("trim completely outside scene reports empty playback and zero cuts", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name    string
+			trimIn  time.Duration
+			trimOut time.Duration
+		}{
+			{name: "trim before scene", trimOut: ms(100)},
+			{name: "trim after scene", trimIn: ms(900)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				data := buildRecording(t, head.Head{Cols: 10, Rows: 2}, bin.WriterOptions{
+					Meta: head.SetTrimMeta(nil, tc.trimIn, tc.trimOut),
+				}, func(w *bin.Writer, _ *bytes.Buffer) {
+					out(t, w, 100, "a")
+					span(t, w, 200, spanBegin(1, event.SpanScene, 0, "demo", event.SpanHints{}))
+					out(t, w, 400, "b")
+					span(t, w, 800, spanEnd(1))
+					out(t, w, 1000, "c")
+					must(t, w.Exit(ms(1100), 0))
+				})
+				path := writeFile(t, "scene_trim_outside.shot", data)
+
+				out, stderr := runSummary(path, "--scene", "demo")
+				if out != "" {
+					t.Errorf("expected empty output, got %q", out)
+				}
+				for _, want := range []string{"0 shown (of 0)", "0.0s recorded"} {
+					if !strings.Contains(stderr, want) {
+						t.Errorf("summary lacks %q:\n%s", want, stderr)
+					}
+				}
+				if strings.Contains(stderr, "hidden  ") {
+					t.Errorf("summary counted trimmed-out scene as hidden cut:\n%s", stderr)
+				}
+			})
+		}
+	})
+}

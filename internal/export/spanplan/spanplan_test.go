@@ -795,3 +795,218 @@ func TestBuildDedicatedTrim(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildSceneWithDedicatedTrim(t *testing.T) {
+	t.Parallel()
+	tail := &Tail{HasVisible: true, LastVisible: 9 * sec, LastEvent: 10 * sec}
+	trailingTail := &Tail{HasVisible: true, LastVisible: 5 * sec, LastEvent: 10 * sec}
+	tests := []struct {
+		name     string
+		found    []spans.Span
+		opts     Options
+		wantSegs []timeline.Segment
+		wantB    []time.Duration
+		wantFrom time.Duration
+		wantTo   time.Duration
+	}{
+		{
+			name:  "trim completely before scene yields empty window and single skip",
+			found: []spans.Span{namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{Speed: 2000, Hold: sec})},
+			opts:  Options{Scene: "demo", TrimOut: 1 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 10*sec + 1, Skip: true},
+			},
+			wantB:    nil,
+			wantFrom: 2 * sec,
+			wantTo:   2 * sec,
+		},
+		{
+			name:  "trim completely after scene yields empty window and single skip",
+			found: []spans.Span{namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{Speed: 2000, Hold: sec})},
+			opts:  Options{Scene: "demo", TrimIn: 9 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 10*sec + 1, Skip: true},
+			},
+			wantB:    []time.Duration{9 * sec},
+			wantFrom: 2 * sec,
+			wantTo:   2 * sec,
+		},
+		{
+			name:  "trim ending at scene start yields empty window",
+			found: []spans.Span{namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{})},
+			opts:  Options{Scene: "demo", TrimOut: 2 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 10*sec + 1, Skip: true},
+			},
+			wantB:    nil,
+			wantFrom: 2 * sec,
+			wantTo:   2 * sec,
+		},
+		{
+			name:  "trim starting at scene end yields empty window",
+			found: []spans.Span{namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{})},
+			opts:  Options{Scene: "demo", TrimIn: 8 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 10*sec + 1, Skip: true},
+			},
+			wantB:    []time.Duration{8 * sec},
+			wantFrom: 2 * sec,
+			wantTo:   2 * sec,
+		},
+		{
+			name:  "trim clips scene start and end and drops clipped hold",
+			found: []spans.Span{namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{Speed: 2000, Hold: sec})},
+			opts:  Options{Scene: "demo", TrimIn: 3 * sec, TrimOut: 7 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 3 * sec, Skip: true},
+				{From: 3 * sec, To: 7 * sec, Speed: 2},
+				{From: 7 * sec, To: 10*sec + 1, Skip: true},
+			},
+			wantB:    []time.Duration{3 * sec},
+			wantFrom: 3 * sec,
+			wantTo:   7 * sec,
+		},
+		{
+			name: "trim clips scene while keeping inner hidden span",
+			found: []spans.Span{
+				namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{}),
+				hidden(2, 1, 4*sec, 5*sec),
+			},
+			opts: Options{Scene: "demo", TrimIn: 3 * sec, TrimOut: 7 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 3 * sec, Skip: true},
+				{From: 4 * sec, To: 5 * sec, Skip: true},
+				{From: 7 * sec, To: 10*sec + 1, Skip: true},
+			},
+			wantB:    []time.Duration{3 * sec, 4 * sec, 5 * sec},
+			wantFrom: 3 * sec,
+			wantTo:   7 * sec,
+		},
+		{
+			name: "trim overlapping inner hidden span merges cleanly and clips window",
+			found: []spans.Span{
+				namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{}),
+				hidden(2, 1, 4*sec, 6*sec),
+			},
+			opts: Options{Scene: "demo", TrimIn: 5 * sec, TrimOut: 7 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 6 * sec, Skip: true},
+				{From: 7 * sec, To: 10*sec + 1, Skip: true},
+			},
+			wantB:    []time.Duration{5 * sec, 6 * sec},
+			wantFrom: 5 * sec,
+			wantTo:   7 * sec,
+		},
+		{
+			name: "trailing hidden hold preserved when TrimOut is strictly after scene end",
+			found: []spans.Span{
+				namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{Speed: 2000, Hold: sec}),
+				hidden(2, 1, 6*sec, 8*sec),
+			},
+			opts: Options{Scene: "demo", TrimOut: 9 * sec, Tail: trailingTail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 2 * sec, Skip: true},
+				{From: 2 * sec, To: 6 * sec, Speed: 2},
+				{From: 6 * sec, To: 10*sec + 1, Speed: 2, Skip: true, Hold: sec},
+			},
+			wantB:    []time.Duration{2 * sec, 6 * sec},
+			wantFrom: 2 * sec,
+			wantTo:   8 * sec,
+		},
+		{
+			name: "trailing hidden hold preserved when TrimOut equals scene end",
+			found: []spans.Span{
+				namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{Speed: 2000, Hold: sec}),
+				hidden(2, 1, 6*sec, 8*sec),
+			},
+			opts: Options{Scene: "demo", TrimOut: 8 * sec, Tail: trailingTail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 2 * sec, Skip: true},
+				{From: 2 * sec, To: 6 * sec, Speed: 2},
+				{From: 6 * sec, To: 10*sec + 1, Speed: 2, Skip: true, Hold: sec},
+			},
+			wantB:    []time.Duration{2 * sec, 6 * sec},
+			wantFrom: 2 * sec,
+			wantTo:   8 * sec,
+		},
+		{
+			name: "trailing hidden hold dropped when TrimOut cuts before scene end",
+			found: []spans.Span{
+				namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{Speed: 2000, Hold: sec}),
+				hidden(2, 1, 6*sec, 8*sec),
+			},
+			opts: Options{Scene: "demo", TrimOut: 7 * sec, Tail: trailingTail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 2 * sec, Skip: true},
+				{From: 2 * sec, To: 6 * sec, Speed: 2},
+				{From: 6 * sec, To: 10*sec + 1, Speed: 2, Skip: true},
+			},
+			wantB:    []time.Duration{2 * sec, 6 * sec},
+			wantFrom: 2 * sec,
+			wantTo:   7 * sec,
+		},
+		{
+			name: "trailing hidden hold not doubled when TrimOut is past LastEvent",
+			found: []spans.Span{
+				namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{Speed: 2000, Hold: sec}),
+				hidden(2, 1, 6*sec, 8*sec),
+			},
+			opts: Options{Scene: "demo", TrimOut: 11 * sec, Tail: trailingTail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 2 * sec, Skip: true},
+				{From: 2 * sec, To: 6 * sec, Speed: 2},
+				{From: 6 * sec, To: 10*sec + 1, Speed: 2, Skip: true, Hold: sec},
+			},
+			wantB:    []time.Duration{2 * sec, 6 * sec},
+			wantFrom: 2 * sec,
+			wantTo:   8 * sec,
+		},
+		{
+			name: "trailing hidden hold preserved when TrimIn leaves visible prefix and TrimOut is past scene end",
+			found: []spans.Span{
+				namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{Speed: 2000, Hold: sec}),
+				hidden(2, 1, 6*sec, 8*sec),
+			},
+			opts: Options{Scene: "demo", TrimIn: 3 * sec, TrimOut: 9 * sec, Tail: trailingTail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 3 * sec, Skip: true},
+				{From: 3 * sec, To: 6 * sec, Speed: 2},
+				{From: 6 * sec, To: 10*sec + 1, Speed: 2, Skip: true, Hold: sec},
+			},
+			wantB:    []time.Duration{3 * sec, 6 * sec},
+			wantFrom: 3 * sec,
+			wantTo:   8 * sec,
+		},
+		{
+			name:  "inverted trim with scene is ignored and keeps full scene window",
+			found: []spans.Span{namedScene(1, "demo", 2*sec, 8*sec, event.SpanHints{Speed: 2000})},
+			opts:  Options{Scene: "demo", TrimIn: 7 * sec, TrimOut: 3 * sec, Tail: tail},
+			wantSegs: []timeline.Segment{
+				{From: 0, To: 2 * sec, Skip: true},
+				{From: 2 * sec, To: 8 * sec, Speed: 2},
+				{From: 8 * sec, To: 10*sec + 1, Skip: true},
+			},
+			wantB:    []time.Duration{2 * sec, 8 * sec},
+			wantFrom: 2 * sec,
+			wantTo:   8 * sec,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p, err := Build(tt.found, tt.opts)
+			if err != nil {
+				t.Fatalf("Build() error = %v", err)
+			}
+			if !reflect.DeepEqual(p.Segments, tt.wantSegs) {
+				t.Errorf("Segments = %+v, want %+v", p.Segments, tt.wantSegs)
+			}
+			if !reflect.DeepEqual(p.Boundaries, tt.wantB) {
+				t.Errorf("Boundaries = %v, want %v", p.Boundaries, tt.wantB)
+			}
+			if !p.HasScene || p.SceneFrom != tt.wantFrom || p.SceneTo != tt.wantTo {
+				t.Errorf("scene bounds = (%v, %v, %v), want (true, %v, %v)", p.HasScene, p.SceneFrom, p.SceneTo, tt.wantFrom, tt.wantTo)
+			}
+		})
+	}
+}
