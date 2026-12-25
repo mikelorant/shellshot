@@ -725,8 +725,8 @@ func TestBuildDedicatedTrim(t *testing.T) {
 		wantB    []time.Duration
 	}{
 		{
-			name:  "trim in and out with no spans",
-			opts:  Options{TrimIn: 2 * sec, TrimOut: 8 * sec, Tail: tail},
+			name: "trim in and out with no spans",
+			opts: Options{TrimIn: 2 * sec, TrimOut: 8 * sec, Tail: tail},
 			wantSegs: []timeline.Segment{
 				{From: 0, To: 2 * sec, Skip: true},
 				{From: 8 * sec, To: 10*sec + 1, Skip: true},
@@ -765,8 +765,8 @@ func TestBuildDedicatedTrim(t *testing.T) {
 			wantB: []time.Duration{2 * sec},
 		},
 		{
-			name:  "trim out at or after LastEvent skips nothing when Tail known",
-			opts:  Options{TrimIn: 1 * sec, TrimOut: 11 * sec, Tail: tail},
+			name: "trim out at or after LastEvent skips nothing when Tail known",
+			opts: Options{TrimIn: 1 * sec, TrimOut: 11 * sec, Tail: tail},
 			wantSegs: []timeline.Segment{
 				{From: 0, To: 1 * sec, Skip: true},
 			},
