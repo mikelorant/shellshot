@@ -37,6 +37,8 @@ var (
 	ErrInvalidName = errors.New("edit: invalid span name")
 	// ErrSceneOverlap is returned when adding a scene whose range overlaps an existing scene.
 	ErrSceneOverlap = errors.New("edit: scene overlaps existing scene")
+	// ErrSceneDuplicate is returned when adding a scene whose name matches an existing scene.
+	ErrSceneDuplicate = errors.New("edit: scene name already exists")
 )
 
 // Trim stores dedicated recording trim bounds in nanoseconds (time.Duration),
@@ -343,7 +345,8 @@ func (d *Doc) SplitAt(t time.Duration) error {
 }
 
 // AddScene inserts a new named SpanScene covering [start, end] after
-// validating range bounds, name rules, and non-overlap with existing scenes.
+// validating range bounds, name rules, non-overlap with existing scenes, and
+// name uniqueness among existing scenes.
 // Out-of-range end values are clamped to d.Duration (matching HideRange).
 // Hidden spans crossing the new scene boundaries are split and linked by
 // Normalize. It returns the normalized SpanItem with its assigned ID.
@@ -365,6 +368,9 @@ func (d *Doc) AddScene(start, end time.Duration, name string) (SpanItem, error) 
 	}
 	if d.sceneOverlaps(start, end) {
 		return SpanItem{}, ErrSceneOverlap
+	}
+	if d.sceneNameExists(name) {
+		return SpanItem{}, ErrSceneDuplicate
 	}
 	var maxID uint64
 	for _, s := range d.Spans {
@@ -413,6 +419,15 @@ func (d *Doc) DeleteScene(id uint64) error {
 func (d *Doc) sceneOverlaps(start, end time.Duration) bool {
 	for _, s := range d.Spans {
 		if s.Type == event.SpanScene && start < s.End && end > s.Start {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Doc) sceneNameExists(name string) bool {
+	for _, s := range d.Spans {
+		if s.Type == event.SpanScene && s.Name == name {
 			return true
 		}
 	}

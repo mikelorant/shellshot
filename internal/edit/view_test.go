@@ -1163,6 +1163,43 @@ func TestRenderSpansPanelCompactCardDurResetAndSplitButton(t *testing.T) {
 	}
 }
 
+func TestRenderSpansPanelCompactCardPlayheadArrow(t *testing.T) {
+	doc := sampleDoc()
+	st := sampleState(doc)
+	st.SelectedSpan = 0
+	st.Playhead = time.Second // inside span 0 ([0, 4.2s))
+	st.FocusSpans = true
+	_, _, _, _, spans := docSnapshot(doc)
+	// Height 8 with 4 spans forces 1-row cards while leaving footer visible.
+	layout := Layout{SpansPanel: Rect{X: 0, Y: 0, W: 38, H: 8}, Cols: 38, Rows: 8}
+
+	var b strings.Builder
+	var hits HitMap
+	renderSpansPanel(&b, layout, st, spans, &hits)
+	out := b.String()
+
+	assertNoBoldAt(t, out, "4.2s ")
+	wantArrowSeq := bgCardActive + ansiBold + fgWhite + "▼ "
+	if !strings.Contains(out, wantArrowSeq) {
+		t.Fatalf("expected compact 1-row in-playhead card to render bold white '▼ ' on bgCardActive, got %q", out)
+	}
+	grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+	foundArrow := false
+	for y := 0; y < layout.Rows; y++ {
+		line := string(grid[y])
+		if strings.Contains(line, "setup") {
+			if !strings.Contains(line, "▼ ") {
+				t.Fatalf("expected compact row for setup to contain '▼ ', got %q", line)
+			}
+			foundArrow = true
+			break
+		}
+	}
+	if !foundArrow {
+		t.Fatal("compact row for setup not found in rendered grid")
+	}
+}
+
 func TestRenderChromeDetailsPanel(t *testing.T) {
 	layout := ComputeLayout(120, 36, false)
 
@@ -1796,6 +1833,55 @@ func TestRenderChromePlayheadCapHitOnlyTopRow(t *testing.T) {
 		if got := grid[y][playCol]; got != '┃' {
 			t.Errorf("playhead line glyph at (%d,%d) = %q, want '┃'", playCol, y, got)
 		}
+	}
+}
+
+func TestRenderChromeCompactPlayheadCapGlyph(t *testing.T) {
+	cases := []struct {
+		name      string
+		cols      int
+		rows      int
+		wantTrack int
+	}{
+		{name: "compact 80x24", cols: 80, rows: 24, wantTrack: 2},
+		{name: "min standard 100x30", cols: 100, rows: 30, wantTrack: 3},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := sampleDoc()
+			doc.Spans = nil
+			layout := ComputeLayout(tc.cols, tc.rows, false)
+			track := layout.Track
+			if track.H != tc.wantTrack {
+				t.Fatalf("expected %s track.H == %d, got %d", tc.name, tc.wantTrack, track.H)
+			}
+
+			st := sampleState(doc)
+			st.Playhead = doc.Duration / 2
+			out, hits := RenderChrome(layout, st)
+			playCol := TimeToCol(st.Playhead, track, 0, doc.Duration)
+
+			hm := HitMap{Regions: hits}
+			if hr, ok := hm.HitTest(playCol, track.Y); !ok || hr.Kind != HitPlayhead {
+				t.Errorf("top row (%d,%d) hit = %+v ok=%v, want HitPlayhead", playCol, track.Y, hr, ok)
+			}
+			for y := track.Y + 1; y < track.Y+track.H; y++ {
+				if hr, ok := hm.HitTest(playCol, y); !ok || hr.Kind != HitTrack {
+					t.Errorf("lower track row (%d,%d) hit = %+v ok=%v, want HitTrack", playCol, y, hr, ok)
+				}
+			}
+
+			grid := renderVirtualGrid(out, layout.Cols, layout.Rows, ' ')
+			if got := grid[track.Y][playCol]; got != '▼' {
+				t.Errorf("cap glyph at (%d,%d) = %q, want '▼'", playCol, track.Y, got)
+			}
+			for y := track.Y + 1; y < track.Y+track.H; y++ {
+				if got := grid[y][playCol]; got != '┃' {
+					t.Errorf("playhead line glyph at (%d,%d) = %q, want '┃'", playCol, y, got)
+				}
+			}
+		})
 	}
 }
 

@@ -701,6 +701,8 @@ func TestAddScene(t *testing.T) {
 			{"overlap partial right", 5 * time.Second, 7 * time.Second, "a", ErrSceneOverlap},
 			{"overlap inside", 3 * time.Second, 5 * time.Second, "a", ErrSceneOverlap},
 			{"overlap enclosing", 1 * time.Second, 8 * time.Second, "a", ErrSceneOverlap},
+			{"duplicate name", 6 * time.Second, 8 * time.Second, "existing", ErrSceneDuplicate},
+			{"duplicate name trimmed", 6 * time.Second, 8 * time.Second, "  existing  ", ErrSceneDuplicate},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {

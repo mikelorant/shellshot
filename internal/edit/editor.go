@@ -129,9 +129,6 @@ func NewEditor(idx *Index, opts Options) *Editor {
 		mode = GraphicsText
 	}
 	selected := -1
-	if len(doc.Spans) > 0 {
-		selected = 0
-	}
 	e := &Editor{
 		opts:          opts,
 		idx:           idx,
@@ -156,9 +153,20 @@ func NewEditor(idx *Index, opts Options) *Editor {
 		}
 	}
 	for i, s := range doc.Spans {
+		if !e.showHidden && s.Type == event.SpanHidden {
+			continue
+		}
 		if e.playhead >= s.Start && e.playhead < s.End {
 			e.selectedSpan = i
 			break
+		}
+	}
+	if e.selectedSpan < 0 {
+		for i, s := range doc.Spans {
+			if e.showHidden || s.Type != event.SpanHidden {
+				e.selectedSpan = i
+				break
+			}
 		}
 	}
 	return e

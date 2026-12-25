@@ -1075,7 +1075,7 @@ func renderTrack(
 
 			// Playhead takes visual priority across the full track height.
 			if col == playCol {
-				if hasCapRow && row == 0 {
+				if row == 0 {
 					writeCell(cellBg+ansiBold+fgWhite, '▼')
 				} else {
 					writeCell(cellBg+ansiBold+fgWhite, '┃')
@@ -1534,18 +1534,28 @@ func renderSpansPanel(b *strings.Builder, layout Layout, st ViewState, spans []S
 				if selected {
 					marker = "▸ "
 				}
-				labelBudget := max(0, cardW-2-durW)
+				rightBadge := ""
+				if inPlayhead {
+					rightBadge = "▼ "
+				}
+				rightW := ansi.StringWidth(rightBadge)
+				labelBudget := max(0, cardW-2-durW-rightW)
 				label := fitPlain(fmt.Sprintf("%s%02d %s %s", marker, i+1, tag, name), labelBudget)
-				gap := max(0, cardW-2-ansi.StringWidth(label)-durW)
+				gap := max(0, cardW-2-ansi.StringWidth(label)-durW-rightW)
 				nameFg := fgText
 				if selected {
 					nameFg = ansiBold + fgBright
+				}
+				rightOut := ""
+				if inPlayhead {
+					rightOut = cardBg + ansiBold + fgWhite + rightBadge
 				}
 				b.WriteString(cardBg + accentFg + leftBar +
 					cardBg + " " +
 					nameFg + label +
 					cardBg + strings.Repeat(" ", gap) +
-					ansiReset + cardBg + fgDim + durText + ansiReset)
+					ansiReset + cardBg + fgDim + durText +
+					rightOut + ansiReset)
 			}
 
 			addBoundedHit(hits, layout, HitRegion{

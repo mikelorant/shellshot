@@ -1647,6 +1647,52 @@ func TestNewEditorInitialSelectedSpan(t *testing.T) {
 		}
 	})
 
+	t.Run("leading hidden span with unspanned gap selects first scene", func(t *testing.T) {
+		path := writeTestRecording(t, "leading-hidden-gap.shot",
+			head.Head{Cols: 40, Rows: 10},
+			bin.WriterOptions{CoalesceTicks: 0},
+			0o600,
+			func(w *bin.Writer) {
+				_ = w.Span(0, event.Span{Op: event.SpanBegin, ID: 1, Type: event.SpanHidden, Name: "intro"})
+				_ = w.WriteEvent(0, event.KindOut, []byte("boot\r\n"))
+				_ = w.Span(2*time.Second, event.Span{Op: event.SpanEnd, ID: 1})
+				_ = w.WriteEvent(2*time.Second, event.KindOut, []byte("gap\r\n"))
+				_ = w.Span(5*time.Second, event.Span{Op: event.SpanBegin, ID: 2, Type: event.SpanScene, Name: "main"})
+				_ = w.WriteEvent(5*time.Second, event.KindOut, []byte("ready\r\n"))
+				_ = w.Span(8*time.Second, event.Span{Op: event.SpanEnd, ID: 2})
+				_ = w.WriteEvent(8*time.Second, event.KindExit, []byte{0})
+			},
+		)
+		ed, _ := newTestEditor(t, Options{SrcPath: path, FPS: 10})
+		if ed.Playhead() != 2*time.Second {
+			t.Fatalf("initial playhead = %v, want 2s", ed.Playhead())
+		}
+		if ed.SelectedSpan() != 1 {
+			t.Fatalf("initial selectedSpan = %d, want 1", ed.SelectedSpan())
+		}
+	})
+
+	t.Run("all hidden spans selects -1", func(t *testing.T) {
+		path := writeTestRecording(t, "all-hidden.shot",
+			head.Head{Cols: 40, Rows: 10},
+			bin.WriterOptions{CoalesceTicks: 0},
+			0o600,
+			func(w *bin.Writer) {
+				_ = w.Span(0, event.Span{Op: event.SpanBegin, ID: 1, Type: event.SpanHidden, Name: "a"})
+				_ = w.WriteEvent(0, event.KindOut, []byte("a\r\n"))
+				_ = w.Span(2*time.Second, event.Span{Op: event.SpanEnd, ID: 1})
+				_ = w.Span(2*time.Second, event.Span{Op: event.SpanBegin, ID: 2, Type: event.SpanHidden, Name: "b"})
+				_ = w.WriteEvent(2*time.Second, event.KindOut, []byte("b\r\n"))
+				_ = w.Span(5*time.Second, event.Span{Op: event.SpanEnd, ID: 2})
+				_ = w.WriteEvent(5*time.Second, event.KindExit, []byte{0})
+			},
+		)
+		ed, _ := newTestEditor(t, Options{SrcPath: path, FPS: 10})
+		if ed.SelectedSpan() != -1 {
+			t.Fatalf("initial selectedSpan = %d, want -1", ed.SelectedSpan())
+		}
+	})
+
 	t.Run("no spans selects -1", func(t *testing.T) {
 		path := writeTestRecording(t, "no-spans.shot",
 			head.Head{Cols: 40, Rows: 10},
