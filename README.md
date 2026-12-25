@@ -242,7 +242,8 @@ hide/unhide/split/rename spans, add or delete named scenes, inspect the output a
 `KindMark` (`◆`) ruler markers, and preview frames with Kitty graphics (automatic ANSI text
 fallback, or opt in to `--graphics halfblock`). In standard layout, side panels show `Details`
 (source size, recorded date, file size, kept duration, counts) and `Settings` (speed, loop, show
-hidden).
+hidden). The selected span card uses a highlighted background and `▌` bar independently of the
+white `▼` playhead indicator; press `v` to toggle showing hidden spans.
 
 ```sh
 shellshot edit demo.shot
@@ -258,6 +259,8 @@ Essential controls:
 | `←` / `→` (`Shift+←` / `Shift+→`) | Scrub 250ms (1s) |
 | `Home` / `End` (`Shift+Home` / `Shift+End`) | Jump to trim bounds (absolute start / end) |
 | `p` / `n` | Jump to previous / next boundary |
+| `↑` / `↓` (or `k` / `j`) | Select previous / next span (skips hidden spans when `Hidden` is `OFF`; toggle `v` to include them) |
+| `Shift+↑` / `Shift+↓` | Jump to selected span's exact `Start` / `End` |
 | `+` / `-` / `0` | Zoom timeline (`<` / `>` pan) |
 | `m` | Toggle selection mark at playhead (scrub to extend) |
 | `Shift+Click` | Select from playhead to clicked position (`Drag ruler / ▼` scrubs, `Drag track` selects) |
